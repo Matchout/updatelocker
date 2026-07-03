@@ -102,12 +102,45 @@ jobs:
           echo '<?xml version="1.0" encoding="utf-8"?><resources><string name="app_name">UpdateLocker</string></resources>' > app/src/main/res/values/strings.xml
           cat > app/src/main/res/layout/activity_main.xml << 'END'
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
-          <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="UpdateLocker" android:textSize="22sp" android:textStyle="bold"/>
-          <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Startup" android:textSize="13sp" android:layout_marginTop="4dp" android:layout_marginBottom="16dp" android:textColor="#666666"/>
-          <TextView android:text="Locked apps (comma separated):" android:textSize="14sp" android:layout_marginBottom="4dp"/>
-          <EditText android:id="@+id/apps_input" android:layout_width="match_parent" android:layout_height="wrap_content" android:minLines="3" android:hint="com.example.target" android:inputType="textMultiLine" android:layout_marginBottom="16dp"/>
-          <Button android:id="@+id/save_btn" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Save"/>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="16dp">
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="UpdateLocker"
+                  android:textSize="22sp"
+                  android:textStyle="bold"/>
+              <TextView
+                  android:id="@+id/status"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="Startup"
+                  android:textSize="13sp"
+                  android:layout_marginTop="4dp"
+                  android:layout_marginBottom="16dp"
+                  android:textColor="#666666"/>
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="Locked apps (comma separated):"
+                  android:textSize="14sp"
+                  android:layout_marginBottom="4dp"/>
+              <EditText
+                  android:id="@+id/apps_input"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:minLines="3"
+                  android:hint="com.example.target"
+                  android:inputType="textMultiLine"
+                  android:layout_marginBottom="16dp"/>
+              <Button
+                  android:id="@+id/save_btn"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Save"/>
           </LinearLayout>
           END
 
@@ -258,7 +291,6 @@ jobs:
               }
               public void registerAll() {
                   try {
-                      // Hook 1: PackageInfo.getLongVersionCode()
                       for (Method m : Class.forName("android.content.pm.PackageInfo", false, cl).getDeclaredMethods()) {
                           if (m.getName().equals("getLongVersionCode") && m.getParameterCount() == 0) {
                               xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -272,7 +304,6 @@ jobs:
                               break;
                           }
                       }
-                      // Hook 2-5: ApplicationPackageManager methods
                       Class<?> pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
                       for (Method m : pm.getDeclaredMethods()) {
                           String n = m.getName();
