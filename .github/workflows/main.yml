@@ -16,7 +16,7 @@ jobs:
 
       - uses: android-actions/setup-android@v3
 
-      - name: Create project directories
+      - name: Create
         run: |
           mkdir -p gradle/wrapper
           mkdir -p app/src/main/java/com/example/updatelocker
@@ -25,11 +25,7 @@ jobs:
           mkdir -p app/src/main/resources/META-INF/xposed
 
       - name: Create Gradle Wrapper
-        run: |
-          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar" \
-            -o gradle/wrapper/gradle-wrapper.jar
-          cat > gradlew << 'GEOF'
-          #!/bin/sh
+        run         o gradle/w #!/bin/sh
           APP_HOME=$( cd "${0%[/\\]*}" > /dev/null && pwd )
           CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
           exec java -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
@@ -46,9 +42,7 @@ jobs:
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories { google(); mavenCentral() }
           }
-          rootProject.name = "UpdateLockerLSPosed"
-          include(":app")
-          EOF
+          rootProject.name = "UpdateLocker include
 
       - name: Create root build.gradle.kts
         run: |
@@ -116,7 +110,7 @@ jobs:
                       android:exported="true"
                       android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
                       <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
+                          <action android:name="android.actionAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
@@ -130,13 +124,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">UpdateLocker</string>
-          </resources>
-          EOF
-
-      - name: Create activity_main.xml
-        run: |
-          cat > app/src/main/res/layout/activity_main.xml << 'LAYOUT'
-          <?xml version="1.0" encoding="utf-8"?>
+          version="1.0" encoding="utf-8"?>
           <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent"
               android:layout_height="match_parent">
@@ -212,15 +200,7 @@ jobs:
                       </LinearLayout>
                       <Switch
                           android:id="@+id/switch_perm_revoke"
-                          android:layout_width="wrap_content"
-                          android:layout_height="wrap_content"/>
-                  </LinearLayout>
-                  <TextView
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:textSize="14sp"
-                      android:text="Locked Apps (package names, comma separated)"
-                      android:layout_marginBottom="4dp"/>
+                          android:layout_width=" android ("/>
                   <EditText
                       android:id="@+id/edit_locked_apps"
                       android:layout_width="match_parent"
@@ -245,14 +225,12 @@ jobs:
           </ScrollView>
           LAYOUT
 
-      - name: Create java_init.list
+      - name: Create Xposed module files
         run: |
           cat > app/src/main/resources/META-INF/xposed/java_init.list << 'EOF'
           com.example.updatelocker.UpdateLockerModule
           EOF
 
-      - name: Create scope.list
-        run: |
           cat > app/src/main/resources/META-INF/xposed/scope.list << 'EOF'
           com.android.vending
           com.aurora.store
@@ -262,7 +240,7 @@ jobs:
           com.valvesoftware.android.steam.community
           org.fdroid.fdroid
           foundation.e.apps
-          cm.aptoide.pt
+          cm.aptoide.
           cm.aptoidetv.pt
           cm.aptoide.lite
           cm.aptoide.pt.dev
@@ -271,12 +249,9 @@ jobs:
           com.xiaomi.mipicks
           com.xiaomi.market
           com.transsnet.store
-          com.xrom.intl.appcenter
           com.meizu.mstore
           EOF
 
-      - name: Create module.prop
-        run: |
           cat > app/src/main/resources/META-INF/xposed/module.prop << 'EOF'
           name=UpdateLocker
           author=Recreated from ru.mike.updatelocker
@@ -326,14 +301,15 @@ jobs:
           import java.util.Set;
 
           import io.github.libxposed.api.XposedModule;
+          import io.github.libxposed.api.XposedInterface;
 
           public class UpdateLockerModule extends XposedModule {
-              private static final String TAG = "UpdateLocker";
-              private static final String PREFS_NAME = "com.example.updatelocker_preferences";
+              private static final String TAG = "UpdateL_NAME = "com.example.updatelocker_preferences";
 
               @Override
               public void onPackageReady(PackageReadyParam param) {
                   String pkgName = param.getPackageName();
+                  // 只 Hook 应用市场进程
                   if (!Constants.MARKET_APPS.contains(pkgName)) return;
 
                   ModulePrefs prefs = new ModulePrefs();
@@ -342,9 +318,10 @@ jobs:
 
                   Log.i(TAG, "Loaded for " + pkgName + ", protecting " + prefs.getLockedApps().size() + " apps");
 
-                  HookManager hooks = new HookManager(param.getClassLoader(), prefs.getLockedApps());
-                  hooks.registerAll(param);
-                  if (prefs.isPermRevokeEnabled()) hooks.registerPermRevokeHook(param);
+                  // 关键修正：传递 this（模块自身，实现了 XposedInterface）给 HookManager
+                  HookManager hooks = new HookManager(this, param.getClassLoader(), prefs.getLockedApps());
+                  hooks.registerAll();
+                  if (prefs.isPermRevokeEnabled()) hooks.registerPermRevokeHook();
               }
 
               private static class ModulePrefs {
@@ -400,29 +377,34 @@ jobs:
           import java.util.List;
           import java.util.Set;
 
-          import io.github.libxposed.api.XposedModule;
+          import io.github.libxposed.api.XposedInterface;
 
           public class HookManager {
               private static final String TAG = "UpdateLocker";
+
+              // 关键修正：保存 XposedInterface 引用（即模块实例）
+              private final XposedInterface xposed;
               private final ClassLoader classLoader;
               private final Set<String> lockedApps;
 
-              public HookManager(ClassLoader classLoader, Set<String> lockedApps) {
+              public HookManager(XposedInterface xposed, ClassLoader classLoader, Set<String> lockedApps) {
+                  this.xposed = xposed;
                   this.classLoader = classLoader;
                   this.lockedApps = lockedApps;
               }
 
-              public void registerAll(XposedModule.PackageReadyParam param) {
-                  hookPackageInfoGetLongVersionCode(param);
-                  hookPackageManagerMethods(param);
+              public void registerAll() {
+                  hookPackageInfoGetLongVersionCode();
+                  hookPackageManagerMethods();
               }
 
-              private void hookPackageInfoGetLongVersionCode(XposedModule.PackageReadyParam param) {
+              private void hookPackageInfoGetLongVersionCode() {
                   try {
                       Class<?> cls = Class.forName(Constants.CLASS_PACKAGE_INFO, false, classLoader);
                       for (Method m : cls.getDeclaredMethods()) {
                           if (m.getName().equals("getLongVersionCode") && m.getParameterCount() == 0) {
-                              param.hook(m).intercept(chain -> {
+                              // 关键修正：使用 xposed.hook() 而不是 param.hook()
+                              xposed.hook(m).intercept(chain -> {
                                   if (!lockedApps.isEmpty()) return Constants.LONG_VERSION_MAX;
                                   return chain.proceed();
                               });
@@ -435,14 +417,14 @@ jobs:
                   }
               }
 
-              private void hookPackageManagerMethods(XposedModule.PackageReadyParam param) {
+              private void hookPackageManagerMethods() {
                   try {
                       Class<?> pmClass = Class.forName(Constants.CLASS_APP_PACKAGE_MANAGER, false, classLoader);
                       for (Method m : pmClass.getDeclaredMethods()) {
                           String name = m.getName();
                           switch (name) {
                               case "getPackageInfo":
-                                  param.hook(m).intercept(chain -> {
+                                  xposed.hook(m).intercept(chain -> {
                                       Object result = chain.proceed();
                                       if (result instanceof PackageInfo) {
                                           PackageInfo info = (PackageInfo) result;
@@ -454,7 +436,7 @@ jobs:
                                   Log.i(TAG, "Hooked: getPackageInfo()");
                                   break;
                               case "getInstalledPackages":
-                                  param.hook(m).intercept(chain -> {
+                                  xposed.hook(m).intercept(chain -> {
                                       Object result = chain.proceed();
                                       if (result instanceof List) {
                                           for (Object item : (List<?>) result) {
@@ -470,9 +452,8 @@ jobs:
                                   Log.i(TAG, "Hooked: getInstalledPackages()");
                                   break;
                               case "getApplicationInfo":
-                                  param.hook(m).intercept(chain -> {
-                                      Object result = chain.proceed();
-                                      if (result instanceof ApplicationInfo) {
+                                  xposed.hook(m).intercept(chain -> {
+                                      Object) {
                                           ApplicationInfo info = (ApplicationInfo) result;
                                           if (lockedApps.contains(info.packageName))
                                               setAppInfoVersionMax(info);
@@ -482,7 +463,7 @@ jobs:
                                   Log.i(TAG, "Hooked: getApplicationInfo()");
                                   break;
                               case "getInstalledApplications":
-                                  param.hook(m).intercept(chain -> {
+                                  xposed.hook(m).intercept(chain -> {
                                       Object result = chain.proceed();
                                       if (result instanceof List) {
                                           for (Object item : (List<?>) result) {
@@ -517,7 +498,7 @@ jobs:
                   }
               }
 
-              public void registerPermRevokeHook(XposedModule.PackageReadyParam param) {
+              public void registerPermRevokeHook() {
                   try {
                       for (String clsName : new String[]{
                           Constants.CLASS_CONTEXT_WRAPPER, Constants.CLASS_CONTEXT_IMPL
@@ -525,7 +506,7 @@ jobs:
                           Class<?> cls = Class.forName(clsName, false, classLoader);
                           for (Method m : cls.getDeclaredMethods()) {
                               if (m.getName().equals("checkPermission")) {
-                                  param.hook(m).intercept(chain -> {
+                                  xposed.hook(m).intercept(chain -> {
                                       Object[] args = chain.getArgs().toArray();
                                       if (args.length > 0 && args[0] instanceof String) {
                                           String perm = (String) args[0];
@@ -616,7 +597,7 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        usesifact4
         with:
           name: UpdateLocker-LSPosed-v1.0
           path: app/build/outputs/apk/debug/*.apk
