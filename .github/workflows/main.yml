@@ -1,0 +1,685 @@
+name: Build UpdateLocker LSPosed Module
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Create project structure
+        run: |
+          mkdir -p UpdateLockerLSPosed
+          cd UpdateLockerLSPosed
+          
+          # settings.gradle.kts
+          cat > settings.gradle.kts << 'SETTINGS_EOF'
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "UpdateLockerLSPosed"
+include(":app")
+SETTINGS_EOF
+
+          # build.gradle.kts (root)
+          cat > build.gradle.kts << 'ROOT_EOF'
+plugins {
+    id("com.android.application") version "8.2.0" apply false
+}
+ROOT_EOF
+
+          # gradle.properties
+          cat > gradle.properties << 'PROPS_EOF'
+org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+PROPS_EOF
+
+          # Create wrapper
+          mkdir -p gradle/wrapper
+          cat > gradle/wrapper/gradle-wrapper.properties << 'WRAPPER_EOF'
+distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionUrl=https\://services.gradle.org/distributions/gradle-8.5-bin.zip
+networkTimeout=10000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+WRAPPER_EOF
+
+          # Create application
+          mkdir -p app/src/main/java/com/example/updatelocker
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/resources/META-INF/xposed
+
+          # app/build.gradle.kts
+          cat > app/build.gradle.kts << 'APP_EOF'
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "com.example.updatelocker"
+    compileSdk = 34
+
+    defaultConfig {
+       21
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    compileOnly("io.github.libxposed:api:102.0.0")
+}
+APP_EOF
+
+          # AndroidManifest.xml
+          cat > app/src/main/AndroidManifest.xml << 'MANIFEST_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="@string/app_name"
+        android:allowBackup="true"
+        android:supportsRtl="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+MANIFEST_EOF
+
+          # Strings
+          cat > app/src/main/res/values/strings.xml << 'STRINGS_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UpdateLocker</string>
+</resources>
+STRINGS_EOF
+
+          # Layout
+          cat > app/src/main/res/layout/activity_main.xml << 'LAYOUT_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="UpdateLocker \u8BBE\u7F6E"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp"/>
+        <TextView
+            android:id="@+id/text_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="\u72B6\u6001\uFF1A\u672A\u914D\u7F6E"
+            android:textSize="14sp"
+            android:layout_marginBottom="16dp"/>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="16dp">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="\u6A21\u5757\u542F\u7528"
+                    android:textSize="16sp"/>
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="\u5F00\u542F\u540E\u5BF9\u6240\u6709\u5E94\u7528\u5E02\u573A\u751F\u6548"
+                    android:textSize="12sp"
+                    android:textColor="#666666"/>
+            </LinearLayout>
+            <Switch
+                android:id="@+id/switch_module_enabled"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"/>
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="16dp">
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="\u963B\u6B62\u6743\u9650\u64A4\u9500"
+                    android:textSize="16sp"/>
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="\u963B\u6B62\u7CFB\u7EDF\u64A4\u9500\u8FD0\u884C\u65F6\u6743\u9650"
+                    android:textSize="12sp"
+                    android:textColor="#666666"/>
+            </LinearLayout>
+            <Switch
+                android:id="@+id/switch_perm_revoke"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"/>
+        </LinearLayout>
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="\u5DF2\u9501\u5B9A\u5E94\u7528\uFF08\u5305\u540D, \u9017\u53F7\u5206\u9694\uFF09"
+            android:textSize="14sp"
+            android:layout_marginBottom="4dp"/>
+        <EditText
+            android:id="@+id/edit_locked_apps"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="com.example.app,com.another.app"
+            android:inputType="textMultiLine"
+            android:minLines="3"
+            android:layout_marginBottom="16dp"/>
+        <Button
+            android:id="@+id/btn_save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="\u4FDD\u5B58\u8BBE\u7F6E"/>
+        <Button
+            android:id="@+id/btn_markets"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="\u67E5\u770B\u8986\u76D6\u7684\u5E94\u7528\u5E02\u573A (19\u4E2A)"
+            android:layout_marginTop="8dp"/>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="\n\u63D0\u793A\uFF1A\u8BBE\u7F6E\u4FDD\u5B58\u540E\uFF0C\u9700\u8981\u91CD\u542F\u76EE\u6807\u5E94\u7528\u5E02\u573A\uFF08\u6216\u6740\u6B7B\u8FDB\u7A0B\uFF09\u624D\u80FD\u751F\u6548\u3002\n\n\u539F\u7406\uFF1A\u5C06\u5DF2\u9501\u5B9A\u5E94\u7528\u7684\u7248\u672C\u53F7\u6539\u4E3A Integer.MAX_VALUE\uFF0C\u4F7F\u5E02\u573A\u8BA4\u4E3A\u5DF2\u662F\u6700\u65B0\u7248\u672C\u3002"
+            android:textSize="12sp"
+            android:textColor="#888888"
+            android:layout_marginTop="16dp"/>
+    </LinearLayout>
+</ScrollView>
+LAYOUT_EOF
+
+          # ===== Java sources =====
+          
+          # Constants.java
+          cat > app/src/main/java/com/example/updatelocker/Constants.java << 'CONST_EOF'
+package com.example.updatelocker;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+
+public class Constants {
+    public static final Set<String> MARKET_APPS = new HashSet<>(Arrays.asList(
+        "com.android.vending",
+        "com.aurora.store",
+        "com.aurora.store.nightly",
+        "com.huawei.appmarket",
+        "com.sec.android.app.samsungapps",
+        "com.valvesoftware.android.steam.community",
+        "org.fdroid.fdroid",
+        "foundation.e.apps",
+        "cm.aptoide.pt",
+        "cm.aptoidetv.pt",
+        "cm.aptoide.lite",
+        "cm.aptoide.pt.dev",
+        "market.ruplay.store",
+        "ru.vk.store",
+        "com.xiaomi.mipicks",
+        "com.xiaomi.market",
+        "com.transsnet.store",
+        "com.xrom.intl.appcenter",
+        "com.meizu.mstore"
+    ));
+
+    public static final String CLASS_PACKAGE_INFO = "android.content.pm.PackageInfo";
+    public static final String CLASS_APP_PACKAGE_MANAGER = "android.app.ApplicationPackageManager";
+    public static final String CLASS_CONTEXT_WRAPPER = "android.content.ContextWrapper";
+    public static final String CLASS_CONTEXT_IMPL = "android.app.ContextImpl";
+
+    public static final long LONG_VERSION_MAX = Long.MAX_VALUE;
+    public static final int INT_VERSION_MAX = Integer.MAX_VALUE;
+}
+CONST_EOF
+
+          # HookManager.java
+          cat > app/src/main/java/com/example/updatelocker/HookManager.java << 'HOOK_EOF'
+package com.example.updatelocker;
+
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.util.Log;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Set;
+
+import io.github.libxposed.api.XposedModule;
+
+public class HookManager {
+
+    private static final String TAG = "UpdateLocker";
+
+    private final ClassLoader classLoader;
+    private final Set<String> lockedApps;
+
+    public HookManager(ClassLoader classLoader, Set<String> lockedApps) {
+        this.classLoader = classLoader;
+        this.lockedApps = lockedApps;
+    }
+
+    public void registerAll(XposedModule.PackageReadyParam param) {
+        hookPackageInfoGetLongVersionCode(param);
+        hookPackageManagerMethods(param);
+    }
+
+    private void hookPackageInfoGetLongVersionCode(XposedModule.PackageReadyParam param) {
+        try {
+            Class<?> pkgInfoClass = Class.forName(Constants.CLASS_PACKAGE_INFO, false, classLoader);
+            for (Method method : pkgInfoClass.getDeclaredMethods()) {
+                if (method.getName().equals("getLongVersionCode") && method.getParameterCount() == 0) {
+                    param.hook(method).intercept(chain -> {
+                        Object result = chain.proceed();
+                        if (result instanceof Long) {
+                            long code = (Long) result;
+                            for (String pkg : lockedApps) {
+                                return Constants.LONG_VERSION_MAX;
+                            }
+                        }
+                        return result;
+                    });
+                    Log.i(TAG, "Hook: PackageInfo.getLongVersionCode()");
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Hook getLongVersionCode failed", e);
+        }
+    }
+
+    private void hookPackageManagerMethods(XposedModule.PackageReadyParam param) {
+        try {
+            Class<?> pmClass = Class.forName(Constants.CLASS_APP_PACKAGE_MANAGER, false, classLoader);
+            for (Method method : pmClass.getDeclaredMethods()) {
+                String name = method.getName();
+                switch (name) {
+                    case "getPackageInfo":
+                        param.hook(method).intercept(chain -> {
+                            Object result = chain.proceed();
+                            if (result instanceof PackageInfo) {
+                                PackageInfo info = (PackageInfo) result;
+                                if (lockedApps.contains(info.packageName)) {
+                                    info.versionCode = Constants.INT_VERSION_MAX;
+                                }
+                            }
+                            return result;
+                        });
+                        Log.i(TAG, "Hook: getPackageInfo()");
+                        break;
+
+                    case "getInstalledPackages":
+                        param.hook(method).ceed();
+                            if (result instanceof List) {
+                                for (Object item : (List<?>) result) {
+                                    if (item instanceof PackageInfo) {
+                                        PackageInfo info = (PackageInfo) item;
+                                        if (lockedApps.contains(info.packageName)) {
+                                            info.versionCode = Constants.INT_VERSION_MAX;
+                                        }
+                                    }
+                                }
+                            }
+                            return result;
+                        });
+                        Log.i(TAG, "Hook: getInstalledPackages()");
+                        break;
+
+                    case "getApplicationInfo":
+                        param.hook(method).intercept(chain -> {
+                            Object result = chain.proceed();
+                            if (result instanceof ApplicationInfo) {
+                                ApplicationInfo info = (ApplicationInfo) result;
+                                if (lockedApps.contains(info.packageName)) {
+                                    setAppInfoVersionMax(info);
+                                }
+                            }
+                            return result;
+                        });
+                        Log.i(TAG, "Hook: getApplicationInfo()");
+                        break;
+
+                    case "getInstalledApplications":
+                        param.hook(method).intercept(chain -> {
+                            Object result = chain.proceed();
+                            if (result instanceof List) {
+                                for (Object item : (List<?>) result) {
+                                    if (item instanceof ApplicationInfo) {
+                                        ApplicationInfo info = (ApplicationInfo) item;
+                                        if (lockedApps.contains(info.packageName)) {
+                                            setAppInfoVersionMax(info);
+                                        }
+                                    }
+                                }
+                            }
+                            return result;
+                        });
+                        Log.i(TAG, "Hook: getInstalledApplications()");
+                        break;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(T }
+
+ vcField = ApplicationInfo.class.getField("versionCode");
+            vcField.setAccessible(true);
+            vcField.set(info, Constants.INT_VERSION_MAX);
+
+            Field lvcField = ApplicationInfo.class.getField("longVersionCode");
+            lvcField.setAccessible(true);
+            lvcField.set(info, Constants.LONG_VERSION_MAX);
+        } catch (Exception e) {
+            Log.w(TAG, "setAppInfoVersionMax failed", e);
+        }
+    }
+
+    public void registerPermRevokeHook(XposedModule.PackageReadyParam param) {
+        try {
+            for (String clsName : new String[]{Constants.CLASS_CONTEXT_WRAPPER, Constants.CLASS_CONTEXT_IMPL}) {
+                Class<?> cls = Class.forName(clsName, false, classLoader);
+                for (Method m : cls.getDeclaredMethods()) {
+                    if (m.getName().equals("checkPermission")) {
+                        param.hook(m).intercept(chain -> {
+                            Object[] args = chain.getArgs().toArray();
+                            if (args.length > 0 && args[0] instanceof =                                if ("android.permission.REVOKE_RUNTIME_PERMISSIONS".equals(perm)) {
+                                    Log.i(TAG, "Blocked permission revocation");
+                                    return -1;
+                                }
+                            }
+                            return chain.proceed();
+                        });
+                        Log.i(TAG, "Hook: " + clsName + ".checkPermission()");
+                        break;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Hook checkPermission failed", e);
+        }
+    }
+}
+HOOK_EOF
+
+          # UpdateLockerModule.java
+          cat > app/src/main/java/com/example/updatelocker/UpdateLockerModule.java << 'MODULE_EOF'
+package com.example.updatelocker;
+
+import android.util.Log;
+
+import java.lang.reflect.Method;
+import java.util.HashSet;
+import java.util.Set;
+
+import io.github.libxposed.api.XposedModule;
+
+public class UpdateLockerModule extends XposedModule {
+
+    private static final String TAG = "UpdateLocker";
+    private static final String PREFS_NAME = "com.example.updatelocker_preferences";
+
+    @Override
+    public void onPackageReady(PackageReadyParam param) {
+        String pkgName = param.getPackageName();
+        ClassLoader cl = param.getClassLoader();
+
+        if (!Constants.MARKET_APPS.contains(pkgName)) return;
+
+        ModulePrefs prefs = new ModulePrefs();
+        if (!prefs.load()) return;
+        if (!prefs.isModuleEnabled()) return;
+
+        Set<String> lockedApps = prefs.getLockedApps();
+        if (lockedApps.isEmpty()) return;
+
+        Log.i(TAG, "Loaded for " + pkgName + ", protecting " + lockedApps.size() + " apps");
+
+        HookManager hooks = new HookManager(cl, lockedApps);
+        hooks.registerAll(param);
+
+        if (prefs.isPermRevokeEnabled()) {
+            hooks.registerPermRevokeHook(param);
+        }
+    }
+
+    private static class ModulePrefs {
+        private boolean moduleEnabled = true;
+        private boolean permRevokeEnabled = false;
+        private final Set<String> lockedApps = new HashSet<>();
+
+        boolean load() {
+            try {
+                Class<?> xpClass = Class.forName("de.robv.android.xposed.XSharedPreferences");
+                Object prefs = xpClass.getConstructor(String.class, String.class)
+                    .newInstance("com.example.updatelocker", PREFS_NAME);
+
+                Method getBool = xpClass.getMethod("getBoolean", String.class, boolean.class);
+                Method getStr = xpClass.getMethod("getString", String.class, String.class);
+                Method makeReadable = xpClass.getMethod("makeWorldReadable");
+
+                makeReadable.invoke(prefs);
+
+                moduleEnabled = (boolean) getBool.invoke(prefs, "module_enabled", true);
+                permRevokeEnabled = (boolean) getBool.invoke(prefs, "perm_revoke_enabled", false);
+
+                String apps = (String) getStr.invoke(prefs, "locked_apps", "");
+                if (!apps.isEmpty()) {
+                    for (String p : apps.split(",")) {
+                        p = p.trim();
+                        if (!p.isEmpty()) lockedApps.add(p);
+                    }
+                }
+
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, }
+
+ perm lockedApps; }
+    }
+}
+MODULE_EOF
+
+          # MainActivity.java
+          cat > app/src/main/java/com/example/updatelocker/MainActivity.java << 'ACTIVITY_EOF'
+package com.example.updatelocker;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.widget.*;
+import android.view.View;
+
+public class MainActivity extends Activity {
+
+    private EditText lockedAppsInput;
+    private Switch moduleEnabledSwitch;
+    private Switch permRevokeSwitch;
+    private TextView statusText;
+    private SharedPreferences prefs;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        setTitle("UpdateLocker");
+
+        prefs = getSharedPreferences("com.example.updatelocker_preferences", MODE_PRIVATE);
+
+        moduleEnabledSwitch = findViewById(R.id.switch_module_enabled);
+        permRevokeSwitch = findViewById(R.id.switch_perm_revoke);
+        lockedAppsInput = findViewById(R.id.edit_locked_apps);
+        statusText = findViewById(R.id.text_status);
+        Button saveButton = findViewById(R.id.btn_save);
+
+        loadPreferences();
+        saveButton.setOnClickListener(v -> savePreferences());
+    }
+
+    private void loadPreferences() {
+        moduleEnabledSwitch.setChecked(prefs.getBoolean("module_enabled", true));
+        permRevokeSwitch.set_revoke_enabled", false));
+        String apps = prefs.getString("locked_apps", "");
+        lockedAppsInput.setText(apps);
+        updateStatus();
+    }
+
+    private void savePreferences() {
+        prefs.edit()
+            .putBoolean("module_enabled", moduleEnabledSwitch.isChecked())
+            .putBoolean("perm_revoke_enabled", permRevokeSwitch.isChecked())
+            .putString("locked_apps", lockedAppsInput.getText().toString().trim())
+            .apply();
+        Toast.makeText(this, "\u5DF2\u4FDD\u5B58\uFF0C\u91CD\u542F\u5E94\u7528\u5E02\u573A\u540E\u751F\u6548", Toast.LENGTH_LONG).show();
+        updateStatus();
+    }
+
+    private void updateStatus() {
+        String text = lockedAppsInput.getText().toString().trim();
+        if (text.isEmpty()) {
+            statusText.setText("\u72B6\u6001\uFF1A\u672A\u6DFB\u52A0\u4EFB\u4F55\u5E94\u7528");
+        } else {
+            int count = text.split(",").length;
+            statusText.setText("\u72B6\u6001\uFF1A\u5DF2\u9501\u5B9A " + count + " \u4E2A\u5E94\u7528\uFF0C\u8986\u76D6 " +
+                Constants.MARKET_APPS.size() + " \u4E2A\u5E94\u7528\u5E02\u573A");
+        }
+    }
+}
+ACTIVITY_EOF
+
+          # ===== META-INF xposed files =====
+          cat > app/src/main/resources/META-INF/xposed/java_init.list << 'JAVA_INIT_EOF'
+com.example.updatelocker.UpdateLockerModule
+JAVA_INIT_EOF
+
+          cat > app/src/main/resources/META-INF/xposed/scope.list << 'SCOPE_EOF'
+com.android.vending
+com.aurora.store
+com.aurora.store.nightly
+com.huawei.appmarket
+com.sec.android.app.samsungapps
+com.valvesoftware.android.steam.community
+org.fdroid.fdroid
+foundation.e.apps
+cm.aptoide.pt
+cm.aptoidetv.pt
+cm.aptoide.lite
+cm.aptoide.pt.dev
+market.ruplay.store
+ru.vk.store
+com.xiaomi.mipicks
+com.xiaomi.market
+com.transsnet.store
+com.xrom.intl.appcenter
+com.meizu.mstore
+SCOPE_EOF
+
+          cat > app/src/main/resources/META-INF/xposed/module.prop << 'PROP_EOF'
+name=UpdateLocker
+author=Recreated from ru.mike.updatelocker
+description=阻止应用自动更新 - 将已锁定应用的版本号改为最大值，使应用市场认为已是最新版本
+minApiVersion=102
+targetApiVersion=102
+version=1.0
+PROP_EOF
+
+          echo "Project structure created successfully!"
+          find . -type f | head -30
+
+      - name: Create Gradle Wrapper
+        run: |
+          cd UpdateLockerLSPosed
+          # Download gradle-wrapper.jar
+          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar" -o gradle/wrapper/gradle-wrapper.jar
+          # Create gradlew script
+          cat > gradlew << 'GRADLEW_EOF'
+#!/bin/sh
+# Gradle wrapper script
+# See https://docs.gradle.org/current/userguide/gradle_wrapper.html
+
+# Determine Java command
+if [ -n "$JAVA_HOME" ] ; then
+    JAVACMD="$JAVA_HOME/bin/java"
+else
+    JAVACMD="java"
+fi
+
+# Gradle wrapper jar location
+APP_HOME=$( cd "${0%[/\\]*}" > /dev/null && pwd )
+CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
+
+# Execute
+exec "$JAVACMD" -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
+GRADLEW_EOF
+          chmod +x gradlew
+
+      - name: Build APK
+        run: |
+          cd UpdateLockerLSPosed
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UpdateLocker-LSPosed
+          path: UpdateLockerLSPosed/app/build/outputs/apk/debug/*.apk
