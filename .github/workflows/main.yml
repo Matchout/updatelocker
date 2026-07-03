@@ -16,7 +16,7 @@ jobs:
 
       - uses: android-actions/setup-android@v3
 
-      - name: Create project structure
+      - name: Create project directories
         run: |
           mkdir -p gradle/wrapper
           mkdir -p app/src/main/java/com/example/updatelocker
@@ -28,15 +28,15 @@ jobs:
         run: |
           curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar" \
             -o gradle/wrapper/gradle-wrapper.jar
-          cat > gradlew << 'GRADLEW_SCRIPT'
+          cat > gradlew << 'GEOF'
           #!/bin/sh
           APP_HOME=$( cd "${0%[/\\]*}" > /dev/null && pwd )
           CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
           exec java -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
-          GRADLEW_SCRIPT
+          GEOF
           chmod +x gradlew
 
-      - name: Create build configs
+      - name: Create settings.gradle.kts
         run: |
           cat > settings.gradle.kts << 'EOF'
           pluginManagement {
@@ -50,17 +50,23 @@ jobs:
           include(":app")
           EOF
 
+      - name: Create root build.gradle.kts
+        run: |
           cat > build.gradle.kts << 'EOF'
           plugins {
               id("com.android.application") version "8.2.0" apply false
           }
           EOF
 
+      - name: Create gradle.properties
+        run: |
           cat > gradle.properties << 'EOF'
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           EOF
 
+      - name: Create gradle-wrapper.properties
+        run: |
           cat > gradle/wrapper/gradle-wrapper.properties << 'EOF'
           distributionBase=GRADLE_USER_HOME
           distributionPath=wrapper/dists
@@ -71,9 +77,34 @@ jobs:
           zipStorePath=wrapper/dists
           EOF
 
-      - name: Create AndroidManifest
+      - name: Create app/build.gradle.kts
         run: |
-          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          cat > app/build.gradle.kts << 'EOF'
+          plugins { id("com.android.application") }
+          android {
+              namespace = "com.example.updatelocker"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.updatelocker"
+                  minSdk = 21
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildTypes { release { isMinifyEnabled = false } }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              compileOnly("io.github.libxposed:api:102.0.0")
+          }
+          EOF
+
+      - name: Create AndroidManifest.xml
+        run: |
+          cat > app/src/main/AndroidManifest.xml << 'MANIFEST'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application
@@ -86,13 +117,25 @@ jobs:
                       android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
-                          <category android:.int                  EOF cat 'EOF'
-          <?xml version="1.0resources>
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          MANIFEST
+
+      - name: Create strings.xml
+        run: |
+          cat > app/src/main/res/values/strings.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
               <string name="app_name">UpdateLocker</string>
           </resources>
           EOF
 
-          cat > app/src/main/res/layout/activity_main.xml << 'EOF'
+      - name: Create activity_main.xml
+        run: |
+          cat > app/src/main/res/layout/activity_main.xml << 'LAYOUT'
           <?xml version="1.0" encoding="utf-8"?>
           <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent"
@@ -165,7 +208,7 @@ jobs:
                               android:layout_height="wrap_content"
                               android:textSize="12sp"
                               android:textColor="#666666"
-                              android:text="Prevent system from revoking permissions"/>
+                              android:text="Prevent system revoking permissions"/>
                       </LinearLayout>
                       <Switch
                           android:id="@+id/switch_perm_revoke"
@@ -197,17 +240,19 @@ jobs:
                       android:textSize="12sp"
                       android:textColor="#888888"
                       android:layout_marginTop="16dp"
-                      android:text="\nTip: After saving, restart the target app market (or kill its process) for changes to take effect.\n\nPrinciple: Set the version code of locked apps to Integer.MAX_VALUE so markets think they are up-to-date."/>
+                      android:text="Tip: Restart target market after saving. Principle: set versionCode to Integer.MAX_VALUE so markets think apps are up-to-date."/>
               </LinearLayout>
           </ScrollView>
-          EOF
+          LAYOUT
 
-      - name: Create Xposed module files
+      - name: Create java_init.list
         run: |
           cat > app/src/main/resources/META-INF/xposed/java_init.list << 'EOF'
           com.example.updatelocker.UpdateLockerModule
           EOF
 
+      - name: Create scope.list
+        run: |
           cat > app/src/main/resources/META-INF/xposed/scope.list << 'EOF'
           com.android.vending
           com.aurora.store
@@ -230,16 +275,18 @@ jobs:
           com.meizu.mstore
           EOF
 
+      - name: Create module.prop
+        run: |
           cat > app/src/main/resources/META-INF/xposed/module.prop << 'EOF'
           name=UpdateLocker
           author=Recreated from ru.mike.updatelocker
-          description=Block app auto-updates by setting versionCode to Integer.MAX_VALUE
+          description=Block auto-updates by setting versionCode to Integer.MAX_VALUE
           minApiVersion=102
           targetApiVersion=102
           version=1.0
           EOF
 
-      - name: Create Java source files
+      - name: Create Constants.java
         run: |
           cat > app/src/main/java/com/example/updatelocker/Constants.java << 'EOF'
           package com.example.updatelocker;
@@ -267,164 +314,8 @@ jobs:
           }
           EOF
 
-          cat > app/src/main/java/com/example/updatelocker/HookManager.java << 'EOF'
-          package com.example.updatelocker;
-
-          import android.content.pm.ApplicationInfo;
-          import android.content.pm.PackageInfo;
-          import android.util.Log;
-
-          import.Field;
-          import java.lang.reflect.Method;
-          import java.util.List;
-          import java.util.Set;
-
-          import io.github.libxposed.api.XposedModule;
-
-          public class HookManager {
-              private static final String TAG = "UpdateLocker";
-              private final ClassLoader classLoader;
-              private final Set<String> lockedApps;
-
-              public HookManager(ClassLoader classLoader, Set<String> lockedApps) {
-                  this.classLoader = classLoader;
-                  this.lockedApps = lockedApps;
-              }
-
-              public void registerAll(XposedModule.PackageReadyParam param) {
-                  hookPackageInfoGetLongVersionCode(param);
-                  hookPackageManagerMethods(param);
-              }
-
-              private void hookPackageInfoGetLongVersionCode(XposedModule.PackageReadyParam param) {
-                  try {
-                      Class<?> cls = Class.forName(Constants.CLASS_PACKAGE_INFO, false, classLoader);
-                      for (Method m : cls.getDeclaredMethods()) {
-                          if (.getName.getParameterCount() == 0) {
-                              param.hook(m).intercept(chain -> {
-                                  if (!lockedApps.isEmpty()) return Constants.LONG_VERSION_MAX;
-                                  return chain.proceed();
-                              });
-                              Log.i(TAG, "Hooked: PackageInfo.getLongVersionCode()");
-                              return;
-                          }
-                      }
-                  } catch (Exception e) {
-                      Log.w(TAG, "Failed to hook getLongVersionCode", e);
-                  }
-              }
-
-              private void hookPackageManagerMethods(XposedModule.PackageReadyParam param) {
-                  try {
-                      Class<?> pmClass = Class.forName(Constants.CLASS_APP_PACKAGE_MANAGER, false, classLoader);
-                      for (Method m : pmClass.getDeclaredMethods()) {
-                          String name = m.getName();
-                          switch (name) {
-                              case "getPackageInfo":
-                                  param.hook(m).intercept(chain -> {
-                                      Object result = chain.proceed();
-                                      if (result instanceof PackageInfo) {
-                                          PackageInfo info = (PackageInfo) result;
-                                          if (lockedApps.contains(info.packageName))
-                                              info.versionCode = Constants.INT_VERSION_MAX;
-                                      }
-                                      return result;
-                                  });
-                                  Log.i(TAG, "Hooked: getPackageInfo()");
-                                  break;
-                              case "getInstalledPackages":
-                                  param.hook(m).intercept(chain -> {
-                                      Object result = chain.proceed();
-                                      if (result instanceof List) {
-                                          for (Object item : (List<?>) result) {
-                                              if (item instanceof PackageInfo) {
-                                                  PackageInfo info = (PackageInfo) item;
-                                                  if (lockedApps.contains(info.packageName))
-                                                      info.versionCode = Constants.INT_VERSION_MAX;
-                                              }
-                                          }
-                                      }
-                                      return result;
-                                  });
-                                  Log.i(TAG, "Hooked: getInstalledPackages()");
-                                  break;
-                              case "getApplicationInfo":
-                                  param.hook(m).intercept(chain -> {
-                                      Object result = chain.proceed();
-                                      if (result instanceof ApplicationInfo) {
-                                          ApplicationInfo info = (ApplicationInfo) result;
-                                          if (lockedApps.contains(info.packageName))
-                                              setAppInfoVersionMax(info);
-                                      }
-                                      return result;
-                                  });
-                                  Log.i(TAG, "Hooked: getApplicationInfo()");
-                                  break;
-                              case "getInstalledApplications":
-                                  param.hook(m).intercept(chain -> {
-                                      Object result = chain.proceed();
-                                      if (result instanceof List) {
-                                          for (Object item : (List<?>) result) {
-                                              if (item instanceof ApplicationInfo) {
-                                                  ApplicationInfo info = (ApplicationInfo) item;
-                                                  if (lockedApps.contains(info.packageName))
-                                                      setAppInfoVersionMax(info);
-                                              }
-                                          }
-                                      }
-                                      return result;
-                                  });
-                                  Log.i(TAG, "Hooked: getInstalledApplications()");
-                                  break;
-                          }
-                      }
-                  } catch (Exception e) {
-                      Log.w(TAG, "Failed to hook PackageManager methods", e);
-                  }
-              }
-
-              private void setAppInfoVersionMax(ApplicationInfo info) {
-                  try {
-                      Field vcField = ApplicationInfo.class.getField("versionCode");
-                      vcField.setAccessible(true);
-                      vcField.set(info, Constants.INT_VERSION_MAX);
-                      Field lvcField = ApplicationInfo.class.getField("longVersionCode");
-                      lvcField.setAccessible(true);
-                      lvcField.set(info, Constants.LONG_VERSION_MAX);
-                  } catch (Exception e) {
-                      Log.w(TAG, "setAppInfoVersionMax failed", e);
-                  }
-              }
-
-              public void registerPermRevokeHook(XposedModule.PackageReadyParam param) {
-                  try {
-                      for (String clsName : new String[]{Constants.CLASS_CONTEXT_WRAPPER, Constants.CLASS_CONTEXT_IMPL}) {
-                          Class<?> cls = Class.forName(clsName, false, classLoader);
-                          for (Method m : cls.getDeclaredMethods()) {
-                              if (m.getName().equals("checkPermission")) {
-                                  param.hook(m).intercept(chain -> {
-                                      Object[] args = chain.getArgs().toArray();
-                                      if (args.length > 0 && args[0] instanceof String) {
-                                          String perm = (String) args[0];
-                                          if ("android.permission.REVOKE_RUNTIME_PERMISSIONS".equals(perm)) {
-                                              Log.i(TAG, "Blocked permission revocation");
-                                              return -1;
-                                          }
-                                      }
-                                      return chain.proceed();
-                                  });
-                                  Log.i(TAG, "Hooked: " + clsName + ".checkPermission()");
-                                  break;
-                              }
-                          }
-                      }
-                  } catch (Exception e) {
-                      Log.w(TAG, "Failed to hook checkPermission", e);
-                  }
-              }
-          }
-          EOF
-
+      - name: Create UpdateLockerModule.java
+        run: |
           cat > app/src/main/java/com/example/updatelocker/UpdateLockerModule.java << 'EOF'
           package com.example.updatelocker;
 
@@ -495,6 +386,170 @@ jobs:
           }
           EOF
 
+      - name: Create HookManager.java
+        run: |
+          cat > app/src/main/java/com/example/updatelocker/HookManager.java << 'EOF'
+          package com.example.updatelocker;
+
+          import android.content.pm.ApplicationInfo;
+          import android.content.pm.PackageInfo;
+          import android.util.Log;
+
+          import java.lang.reflect.Field;
+          import java.lang.reflect.Method;
+          import java.util.List;
+          import java.util.Set;
+
+          import io.github.libxposed.api.XposedModule;
+
+          public class HookManager {
+              private static final String TAG = "UpdateLocker";
+              private final ClassLoader classLoader;
+              private final Set<String> lockedApps;
+
+              public HookManager(ClassLoader classLoader, Set<String> lockedApps) {
+                  this.classLoader = classLoader;
+                  this.lockedApps = lockedApps;
+              }
+
+              public void registerAll(XposedModule.PackageReadyParam param) {
+                  hookPackageInfoGetLongVersionCode(param);
+                  hookPackageManagerMethods(param);
+              }
+
+              private void hookPackageInfoGetLongVersionCode(XposedModule.PackageReadyParam param) {
+                  try {
+                      Class<?> cls = Class.forName(Constants.CLASS_PACKAGE_INFO, false, classLoader);
+                      for (Method m : cls.getDeclaredMethods()) {
+                          if (m.getName().equals("getLongVersionCode") && m.getParameterCount() == 0) {
+                              param.hook(m).intercept(chain -> {
+                                  if (!lockedApps.isEmpty()) return Constants.LONG_VERSION_MAX;
+                                  return chain.proceed();
+                              });
+                              Log.i(TAG, "Hooked: PackageInfo.getLongVersionCode()");
+                              return;
+                          }
+                      }
+                  } catch (Exception e) {
+                      Log.w(TAG, "Failed hook getLongVersionCode", e);
+                  }
+              }
+
+              private void hookPackageManagerMethods(XposedModule.PackageReadyParam param) {
+                  try {
+                      Class<?> pmClass = Class.forName(Constants.CLASS_APP_PACKAGE_MANAGER, false, classLoader);
+                      for (Method m : pmClass.getDeclaredMethods()) {
+                          String name = m.getName();
+                          switch (name) {
+                              case "getPackageInfo":
+                                  param.hook(m).intercept(chain -> {
+                                      Object result = chain.proceed();
+                                      if (result instanceof PackageInfo) {
+                                          PackageInfo info = (PackageInfo) result;
+                                          if (lockedApps.contains(info.packageName))
+                                              info.versionCode = Constants.INT_VERSION_MAX;
+                                      }
+                                      return result;
+                                  });
+                                  Log.i(TAG, "Hooked: getPackageInfo()");
+                                  break;
+                              case "getInstalledPackages":
+                                  param.hook(m).intercept(chain -> {
+                                      Object result = chain.proceed();
+                                      if (result instanceof List) {
+                                          for (Object item : (List<?>) result) {
+                                              if (item instanceof PackageInfo) {
+                                                  PackageInfo info = (PackageInfo) item;
+                                                  if (lockedApps.contains(info.packageName))
+                                                      info.versionCode = Constants.INT_VERSION_MAX;
+                                              }
+                                          }
+                                      }
+                                      return result;
+                                  });
+                                  Log.i(TAG, "Hooked: getInstalledPackages()");
+                                  break;
+                              case "getApplicationInfo":
+                                  param.hook(m).intercept(chain -> {
+                                      Object result = chain.proceed();
+                                      if (result instanceof ApplicationInfo) {
+                                          ApplicationInfo info = (ApplicationInfo) result;
+                                          if (lockedApps.contains(info.packageName))
+                                              setAppInfoVersionMax(info);
+                                      }
+                                      return result;
+                                  });
+                                  Log.i(TAG, "Hooked: getApplicationInfo()");
+                                  break;
+                              case "getInstalledApplications":
+                                  param.hook(m).intercept(chain -> {
+                                      Object result = chain.proceed();
+                                      if (result instanceof List) {
+                                          for (Object item : (List<?>) result) {
+                                              if (item instanceof ApplicationInfo) {
+                                                  ApplicationInfo info = (ApplicationInfo) item;
+                                                  if (lockedApps.contains(info.packageName))
+                                                      setAppInfoVersionMax(info);
+                                              }
+                                          }
+                                      }
+                                      return result;
+                                  });
+                                  Log.i(TAG, "Hooked: getInstalledApplications()");
+                                  break;
+                          }
+                      }
+                  } catch (Exception e) {
+                      Log.w(TAG, "Failed hook PackageManager methods", e);
+                  }
+              }
+
+              private void setAppInfoVersionMax(ApplicationInfo info) {
+                  try {
+                      Field vcField = ApplicationInfo.class.getField("versionCode");
+                      vcField.setAccessible(true);
+                      vcField.set(info, Constants.INT_VERSION_MAX);
+                      Field lvcField = ApplicationInfo.class.getField("longVersionCode");
+                      lvcField.setAccessible(true);
+                      lvcField.set(info, Constants.LONG_VERSION_MAX);
+                  } catch (Exception e) {
+                      Log.w(TAG, "setAppInfoVersionMax failed", e);
+                  }
+              }
+
+              public void registerPermRevokeHook(XposedModule.PackageReadyParam param) {
+                  try {
+                      for (String clsName : new String[]{
+                          Constants.CLASS_CONTEXT_WRAPPER, Constants.CLASS_CONTEXT_IMPL
+                      }) {
+                          Class<?> cls = Class.forName(clsName, false, classLoader);
+                          for (Method m : cls.getDeclaredMethods()) {
+                              if (m.getName().equals("checkPermission")) {
+                                  param.hook(m).intercept(chain -> {
+                                      Object[] args = chain.getArgs().toArray();
+                                      if (args.length > 0 && args[0] instanceof String) {
+                                          String perm = (String) args[0];
+                                          if ("android.permission.REVOKE_RUNTIME_PERMISSIONS".equals(perm)) {
+                                              Log.i(TAG, "Blocked permission revocation");
+                                              return -1;
+                                          }
+                                      }
+                                      return chain.proceed();
+                                  });
+                                  Log.i(TAG, "Hooked: " + clsName + ".checkPermission()");
+                                  break;
+                              }
+                          }
+                      }
+                  } catch (Exception e) {
+                      Log.w(TAG, "Failed hook checkPermission", e);
+                  }
+              }
+          }
+          EOF
+
+      - name: Create MainActivity.java
+        run: |
           cat > app/src/main/java/com/example/updatelocker/MainActivity.java << 'EOF'
           package com.example.updatelocker;
 
@@ -540,7 +595,7 @@ jobs:
                       .putBoolean("perm_revoke_enabled", permRevokeSwitch.isChecked())
                       .putString("locked_apps", lockedAppsInput.getText().toString().trim())
                       .apply();
-                  Toast.makeText(this, "Saved! Restart app markets to apply.", Toast.LENGTH_LONG).show();
+                  Toast.makeText(this, "Saved! Restart app markets.", Toast.LENGTH_LONG).show();
                   updateStatus();
               }
 
@@ -554,37 +609,6 @@ jobs:
                           + Constants.MARKET_APPS.size() + " markets");
                   }
               }
-          }
-          EOF
-
-      - name: Create app build.gradle.kts
-        run: |
-          cat > app/build.gradle.kts << 'EOF'
-          plugins {
-              id("com.android.application")
-          }
-          android {
-              namespace = "com.example.updatelocker"
-              compileSdk = 34
-              defaultConfig {
-                  applicationId = "com.example.updatelocker"
-                  minSdk = 21
-                  targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
-              }
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                  }
-              }
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-          }
-          dependencies {
-              compileOnly("io.github.libxposed:api:102.0.0")
           }
           EOF
 
