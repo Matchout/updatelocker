@@ -29,7 +29,18 @@ jobs:
           printf '%s\n' 'pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }' 'dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }' 'rootProject.name = "UL"' 'include(":app")' > settings.gradle.kts
           printf '%s\n' 'plugins { id("com.android.application") version "8.2.0" apply false }' > build.gradle.kts
           printf '%s\n' 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' 'android.useAndroidX=true' > gradle.properties
-          printf '%s\n' 'distributionBase=GRADLE_USER_HOME' 'distributionPath=wrapper/dists' 'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.5-bin.zip' 'networkTimeout=10000' 'validateDistributionUrl=true' 'zipStoreBase=GRADLE_USER_HOME' 'zipStorePath=wrapper/dists' > gradle/wrapper/gradle-wrapper.properties
+
+      - name: gradle wrapper properties
+        run: |
+          cat > gradle/wrapper/gradle-wrapper.properties << 'GEOF'
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https://services.gradle.org/distributions/gradle-8.5-bin.zip
+          networkTimeout=10000
+          validateDistributionUrl=true
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          GEOF
 
       - name: app/build.gradle.kts
         run: |
@@ -68,10 +79,31 @@ jobs:
         run: |
           cat > app/src/main/res/layout/activity_main.xml << 'A'
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
-          <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="UpdateLocker" android:textSize="22sp" android:textStyle="bold"/>
-          <TextView android:id="@+id/log" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Open apps list to configure" android:textSize="13sp" android:textColor="#666" android:layout_marginTop="8dp" android:layout_marginBottom="16dp"/>
-          <Button android:id="@+id/manage_btn" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Select Apps to Lock"/>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="16dp">
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="UpdateLocker"
+                  android:textSize="22sp"
+                  android:textStyle="bold"/>
+              <TextView
+                  android:id="@+id/log"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Open apps list to configure"
+                  android:textSize="13sp"
+                  android:textColor="#666"
+                  android:layout_marginTop="8dp"
+                  android:layout_marginBottom="16dp"/>
+              <Button
+                  android:id="@+id/manage_btn"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Select Apps to Lock"/>
           </LinearLayout>
           A
 
@@ -79,10 +111,28 @@ jobs:
         run: |
           cat > app/src/main/res/layout/activity_apps.xml << 'A'
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
-          <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Search..." android:padding="12dp" android:layout_margin="8dp" android:background="#1EFFFFFF"/>
-          <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
-          <Button android:id="@+id/done" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Done"/>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical">
+              <EditText
+                  android:id="@+id/search"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:hint="Search..."
+                  android:padding="12dp"
+                  android:layout_margin="8dp"
+                  android:background="#1EFFFFFF"/>
+              <ListView
+                  android:id="@+id/list"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1"/>
+              <Button
+                  android:id="@+id/done"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Done"/>
           </LinearLayout>
           A
 
@@ -128,20 +178,19 @@ jobs:
           import android.net.Uri;
           import android.util.Log;
           public class PrefsProvider extends ContentProvider {
-              @Override public boolean onCreate() { Log.i(Constants.TAG, "Provider created: " + Constants.AUTH); return true; }
+              @Override public boolean onCreate() { Log.i(Constants.TAG, "Provider created"); return true; }
               @Override
               public Cursor query(Uri uri, String[] p, String s, String[] sa, String so) {
                   Log.i(Constants.TAG, "Provider query: " + uri);
                   try {
                       String key = uri.getPathSegments().get(1);
                       String def = uri.getPathSegments().get(2);
-                      SharedPreferences prefs = getContext().getSharedPreferences(Constants.PREFS, Context.MODE_PRIVATE);
-                      String val = prefs.getString(key, def);
+                      String val = getContext().getSharedPreferences(Constants.PREFS, Context.MODE_PRIVATE).getString(key, def);
                       Log.i(Constants.TAG, "Provider read: " + key + "=" + val);
                       MatrixCursor c = new MatrixCursor(new String[]{"value"});
                       c.addRow(new Object[]{val != null ? val : def});
                       return c;
-                  } catch (Exception e) { Log.e(Constants.TAG, "Provider query error", e); return null; }
+                  } catch (Exception e) { Log.e(Constants.TAG, "Provider error", e); return null; }
               }
               @Override public String getType(Uri u) { return "vnd.android.cursor.item/ul"; }
               @Override public Uri insert(Uri u, ContentValues cv) { return u; }
@@ -150,7 +199,7 @@ jobs:
           }
           A
 
-      - name: MainModule.java (核心入口)
+      - name: MainModule.java
         run: |
           cat > app/src/main/java/com/example/updatelocker/MainModule.java << 'A'
           package com.example.updatelocker;
@@ -162,9 +211,7 @@ jobs:
           import java.util.*;
           import io.github.libxposed.api.XposedModule;
           public class MainModule extends XposedModule {
-              @Override public void onModuleLoaded(ModuleLoadedParam p) {
-                  Log.i(Constants.TAG, "=== MODULE LOADED ===");
-              }
+              @Override public void onModuleLoaded(ModuleLoadedParam p) { Log.i(Constants.TAG, "=== MODULE LOADED ==="); }
               @Override public void onPackageReady(PackageReadyParam p) {
                   String pkg = p.getPackageName();
                   Log.i(Constants.TAG, "onPackageReady: " + pkg);
@@ -216,9 +263,7 @@ jobs:
           public class Hooks {
               final XposedInterface xi; final ClassLoader cl; final Set<String> apps;
               public Hooks(XposedInterface xi, ClassLoader cl, Set<String> apps) { this.xi = xi; this.cl = cl; this.apps = apps; }
-              void go() {
-                  hookLV(); hookPM();
-              }
+              void go() { hookLV(); hookPM(); }
               void hookLV() {
                   try {
                       for (Method m : Class.forName("android.content.pm.PackageInfo", false, cl).getDeclaredMethods()) {
@@ -239,23 +284,43 @@ jobs:
                       Class<?> pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
                       for (Method m : pm.getDeclaredMethods()) {
                           String n = m.getName();
-                          if (n.equals("getPackageInfo")) xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> { Object r = c.proceed(); if (r instanceof PackageInfo) { PackageInfo pi = (PackageInfo)r; if (apps.contains(pi.packageName)) pi.versionCode = Integer.MAX_VALUE; } return r; });
-                          else if (n.equals("getInstalledPackages")) xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> { Object r = c.proceed(); if (r instanceof List) for (Object o : (List<?>)r) if (o instanceof PackageInfo && apps.contains(((PackageInfo)o).packageName)) ((PackageInfo)o).versionCode = Integer.MAX_VALUE; return r; });
-                          else if (n.equals("getApplicationInfo")) xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> { Object r = c.proceed(); if (r instanceof ApplicationInfo && apps.contains(((ApplicationInfo)r).packageName)) setMax((ApplicationInfo)r); return r; });
-                          else if (n.equals("getInstalledApplications")) xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> { Object r = c.proceed(); if (r instanceof List) for (Object o : (List<?>)r) if (o instanceof ApplicationInfo && apps.contains(((ApplicationInfo)o).packageName)) setMax((ApplicationInfo)o); return r; });
+                          if (n.equals("getPackageInfo"))
+                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                  Object r = c.proceed(); if (r instanceof PackageInfo) {
+                                      PackageInfo pi = (PackageInfo)r; if (apps.contains(pi.packageName)) pi.versionCode = Integer.MAX_VALUE;
+                                  } return r;
+                              });
+                          else if (n.equals("getInstalledPackages"))
+                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                  Object r = c.proceed(); if (r instanceof List) for (Object o : (List<?>)r)
+                                      if (o instanceof PackageInfo && apps.contains(((PackageInfo)o).packageName)) ((PackageInfo)o).versionCode = Integer.MAX_VALUE;
+                                  return r;
+                              });
+                          else if (n.equals("getApplicationInfo"))
+                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                  Object r = c.proceed(); if (r instanceof ApplicationInfo && apps.contains(((ApplicationInfo)r).packageName)) setMax((ApplicationInfo)r);
+                                  return r;
+                              });
+                          else if (n.equals("getInstalledApplications"))
+                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                  Object r = c.proceed(); if (r instanceof List) for (Object o : (List<?>)r)
+                                      if (o instanceof ApplicationInfo && apps.contains(((ApplicationInfo)o).packageName)) setMax((ApplicationInfo)o);
+                                  return r;
+                              });
                       }
                       Log.i(Constants.TAG, "Hook: PM methods OK");
                   } catch (Exception e) { Log.e(Constants.TAG, "hookPM err", e); }
               }
               void setMax(ApplicationInfo ai) {
-                  try { Field f = ApplicationInfo.class.getField("versionCode"); f.setAccessible(true); f.set(ai, Integer.MAX_VALUE);
-                        Field f2 = ApplicationInfo.class.getField("longVersionCode"); f2.setAccessible(true); f2.set(ai, Long.MAX_VALUE);
+                  try {
+                      Field f = ApplicationInfo.class.getField("versionCode"); f.setAccessible(true); f.set(ai, Integer.MAX_VALUE);
+                      Field f2 = ApplicationInfo.class.getField("longVersionCode"); f2.setAccessible(true); f2.set(ai, Long.MAX_VALUE);
                   } catch (Exception ignored) {}
               }
           }
           A
 
-      - name: AppsActivity.java (应用选择器)
+      - name: AppsActivity.java
         run: |
           cat > app/src/main/java/com/example/updatelocker/AppsActivity.java << 'A'
           package com.example.updatelocker;
@@ -268,14 +333,14 @@ jobs:
           import android.text.TextWatcher;
           import java.util.*;
           public class AppsActivity extends Activity {
-              private ListView list;
-              private List<PackageManagerPkg> all = new ArrayList<>(), filtered = new ArrayList<>();
+              private ListView listView;
+              private List<AppItem> all = new ArrayList<>(), filtered = new ArrayList<>();
               private Set<String> selected = new HashSet<>();
               private ArrayAdapter<String> adapter;
-              static class PkgInfo { String label, pkg; PkgInfo(String l, String p) { label = l; pkg = p; } }
+              static class AppItem { String label, pkg; AppItem(String l, String p) { label=l; pkg=p; } }
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b); setContentView(R.layout.activity_apps); setTitle("Select Apps");
-                  list = findViewById(R.id.list);
+                  listView = findViewById(R.id.list);
                   EditText search = findViewById(R.id.search);
                   SharedPreferences prefs = getSharedPreferences(Constants.PREFS, MODE_PRIVATE);
                   String saved = prefs.getString("apps", "");
@@ -284,9 +349,7 @@ jobs:
                   List<android.content.pm.PackageInfo> pkgs = pm.getInstalledPackages(0);
                   Collections.sort(pkgs, (a, b2) -> a.applicationInfo.loadLabel(pm).toString().compareToIgnoreCase(b2.applicationInfo.loadLabel(pm).toString()));
                   for (android.content.pm.PackageInfo p : pkgs) {
-                      String label = p.applicationInfo.loadLabel(pm).toString();
-                      String pkg = p.packageName;
-                      all.add(new PkgInfo(label, pkg));
+                      all.add(new AppItem(p.applicationInfo.loadLabel(pm).toString(), p.packageName));
                   }
                   filtered.addAll(all);
                   search.addTextChangedListener(new TextWatcher() {
@@ -297,7 +360,7 @@ jobs:
                   refresh();
                   findViewById(R.id.done).setOnClickListener(v -> {
                       StringBuilder sb = new StringBuilder();
-                      for (String s : selected) { if (sb.length() > 0) sb.append(","); sb.append(s); }
+                      for (String s : selected) { if (sb.length()>0) sb.append(","); sb.append(s); }
                       prefs.edit().putBoolean("enabled", true).putString("apps", sb.toString()).apply();
                       try { new java.io.File(getFilesDir().getParentFile(), "shared_prefs/" + Constants.PREFS + ".xml").setReadable(true, false); } catch (Exception ignored) {}
                       Toast.makeText(this, "Saved " + selected.size() + " apps", Toast.LENGTH_LONG).show();
@@ -306,22 +369,19 @@ jobs:
               }
               void filter(String q) {
                   filtered.clear();
-                  if (q.isEmpty()) { filtered.addAll(all); } else { for (PkgInfo p : all) { if (p.label.toLowerCase().contains(q.toLowerCase()) || p.pkg.toLowerCase().contains(q.toLowerCase())) filtered.add(p); } }
+                  if (q.isEmpty()) { filtered.addAll(all); } else {
+                      for (AppItem p : all) { if (p.label.toLowerCase().contains(q.toLowerCase()) || p.pkg.toLowerCase().contains(q.toLowerCase())) filtered.add(p); }
+                  }
                   refresh();
               }
               void refresh() {
                   List<String> display = new ArrayList<>();
-                  for (int i = 0; i < filtered.size(); i++) {
-                      PkgInfo p = filtered.get(i);
-                      display.add(p.label + "\n" + p.pkg);
-                  }
+                  for (AppItem p : filtered) display.add(p.label + "\n" + p.pkg);
                   adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_multiple_choice, display);
-                  list.setAdapter(adapter);
-                  list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
-                  for (int i = 0; i < filtered.size(); i++) {
-                      if (selected.contains(filtered.get(i).pkg)) list.setItemChecked(i, true);
-                  }
-                  list.setOnItemClickListener((parent, view, pos, id) -> {
+                  listView.setAdapter(adapter);
+                  listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+                  for (int i = 0; i < filtered.size(); i++) { if (selected.contains(filtered.get(i).pkg)) listView.setItemChecked(i, true); }
+                  listView.setOnItemClickListener((parent, view, pos, id) -> {
                       String p = filtered.get(pos).pkg;
                       if (selected.contains(p)) selected.remove(p); else selected.add(p);
                       ((Button)findViewById(R.id.done)).setText("Done (" + selected.size() + ")");
@@ -343,11 +403,10 @@ jobs:
           public class MainActivity extends Activity {
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b); setContentView(R.layout.activity_main);
-                  TextView log = findViewById(R.id.log);
                   SharedPreferences prefs = getSharedPreferences(Constants.PREFS, MODE_PRIVATE);
                   String apps = prefs.getString("apps", "");
                   int count = apps.isEmpty() ? 0 : apps.split(",").length;
-                  log.setText("Locking " + count + " apps across " + Constants.MARKETS.size() + " markets\nProvider: " + Constants.AUTH);
+                  ((TextView)findViewById(R.id.log)).setText("Locking " + count + " apps across " + Constants.MARKETS.size() + " markets");
                   findViewById(R.id.manage_btn).setOnClickListener(v -> startActivity(new Intent(this, AppsActivity.class)));
               }
           }
