@@ -14,55 +14,29 @@ jobs:
           java-version: 17
       - uses: android-actions/setup-android@v3
 
-      - name: Create project
-        run: |
-          mkdir -p gradle/wrapper
-          mkdir -p app/src/main/java/com/example/updatelocker
-          mkdir -p app/src/main/res/layout
-          mkdir -p app/src/main/res/values
-          mkdir -p app/src/main/resources/META-INF/xposed
+      - name: mkdirs
+        run: mkdir -p gradle/wrapper app/src/main/java/com/example/updatelocker app/src/main/res/layout app/src/main/res/values app/src/main/resources/META-INF/xposed
 
-      - name: Gradle wrapper
+      - name: gradlew
         run: |
           curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar" -o gradle/wrapper/gradle-wrapper.jar
-          cat > gradlew << 'END'
-          #!/bin/sh
-          APP_HOME=$( cd "${0%[/\\]*}" > /dev/null && pwd )
-          CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
-          exec java -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
-          END
-          chmod +x gradlew
+          printf '#!/bin/sh\nAPP_HOME=$(cd "${0%%[/\\]*}" >/dev/null && pwd)\nCLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar\nexec java -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"\n' > gradlew && chmod +x gradlew
 
-      - name: Build configs
+      - name: settings.gradle.kts
+        run: printf '%s\n' 'pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }' 'dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }' 'rootProject.name = "UpdateLockerLSPosed"' 'include(":app")' > settings.gradle.kts
+
+      - name: other configs
         run: |
-          cat > settings.gradle.kts << 'END'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "UpdateLockerLSPosed"
-          include(":app")
-          END
+          echo 'plugins { id("com.android.application") version "8.2.0" apply false }' > build.gradle.kts
+          echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' > gradle.properties && echo 'android.useAndroidX=true' >> gradle.properties
+          printf 'distributionBase=GRADLE_USER_HOME\ndistributionPath=wrapper/dists\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.5-bin.zip\nnetworkTimeout=10000\nvalidateDistributionUrl=true\nzipStoreBase=GRADLE_USER_HOME\nzipStorePath=wrapper/dists\n' > gradle/wrapper/gradle-wrapper.properties
 
-          cat > build.gradle.kts << 'END'
-          plugins { id("com.android.application") version "8.2.radle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          END
-
-          cat > gradle/wrapper/gradle-wrapper.properties << 'END'
-          distributionBase=GRADLE_USER_HOME
-          distributionPath=wrapper/dists
-          distributionUrl=https\://services.gradle.org/distributions/gradle-8.5-bin.zip
-          networkTimeout=10000
-          validateDistributionUrl=true
-          zipStoreBase=GRADLE_USER_HOME
-          zipStorePath=wrapper/dists
-          END
-
-          cat > app/build.gradle.kts << 'END'
+      - name: app/build.gradle.kts
+        run: |
+          cat > app/build.gradle.kts << 'APPEOF'
           plugins { id("com.android.application") }
-          android = "com.example.updatelocker"
+          android {
+              namespace = "com.example.updatelocker"
               compileSdk = 34
               defaultConfig {
                   applicationId = "com.example.updatelocker"
@@ -77,200 +51,112 @@ jobs:
                   targetCompatibility = JavaVersion.VERSION_17
               }
           }
-          dependencies {
-              compileOnly("io.github.libxposed:api:102.0.0")
-          }
-          END
+          dependencies { compileOnly("io.github.libxposed:api:102.0.0") }
+          APPEOF
 
       - name: AndroidManifest.xml
         run: |
-          cat > app/src/main/AndroidManifest.xml << 'END'
+          cat > app/src/main/AndroidManifest.xml << 'MFTEOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application
-                  android:label="UpdateLocker"
-                  android:allowBackup="true"
-                  android:supportsRtl="true">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
+              <application android:label="UpdateLocker" android:allowBackup="true" android:supportsRtl="true">
+                  <activity android:name=".MainActivity" android:exported="true" android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
+                      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
                   </activity>
-                  <provider
-                      android:name=".PrefsProvider"
-                      android:authorities="com.example.updatelocker.prefs"
-                      android:exported="true"
-                      android:multiprocess="true" />
+                  <provider android:name=".PrefsProvider" android:authorities="com.example.updatelocker.prefs" android:exported="true" android:multiprocess="true"/>
               </application>
           </manifest>
-          END
+          MFTEOF
 
-      - name: Resources
+      - name: resources
         run: |
-          cat > app/src/main/res/values/strings.xml << 'END'
+          echo '<?xml version="1.0" encoding="utf-8"?><resources><string name="app_name">UpdateLocker</string></resources>' > app/src/main/res/values/strings.xml
+          cat > app/src/main/res/layout/activity_main.xml << 'LAYEOF'
           <?xml version="1.0" encoding="utf-8"?>
-          <resources><string name="app_name">UpdateLocker</string></resources>
-          END
-
-          cat > app/src/main/res/layout/activity_main.xml << 'END'
-          <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:layout_width="match_parent" android:layout_height="match_parent"
-              android:orientation="vertical" android:padding="16dp">
-              <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                  android:text="UpdateLocker" android:textSize="22sp" android:textStyle="bold"/>
-              <TextView android:id="@+id/status" android:layout_width="wrap_content"
-                  android:layout_height="wrap_content" android:text="Startup"
-                  android:textSize="13sp" android:layout_marginTop="4dp" android:layout_marginBottom="16dp"
-                  android:textColor="#666666"/>
-              <TextView android:text="Locked app package names (comma separated):"
-                  android:textSize="14sp" android:layout_marginBottom="4dp"/>
-              <EditText android:id="@+id/apps_input" android:layout_width="match_parent"
-                  android:layout_height="wrap_content" android:minLines="3"
-                  android.example.targetapp" android:inputType="textMultiLine"
-                  android:layout_marginBottom="16dp"/>
-              <Button android:id="@+id/save_btn" android:layout_width="match_parent"
-                  android:layout_height="wrap_content" android:text="Save Configuration"/>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+          <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="UpdateLocker" android:textSize="22sp" android:textStyle="bold"/>
+          <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Startup" android:textSize="13sp" android:layout_marginTop="4dp" android:layout_marginBottom="16dp" android:textColor="#666666"/>
+          <TextView android:text="Locked apps (comma separated):" android:textSize="14sp" android:layout_marginBottom="4dp"/>
+          <EditText android:id="@+id/apps_input" android:layout_width="match_parent" android:layout_height="wrap_content" android:minLines="3" android:hint="com.example.target" android:inputType="textMultiLine" android:layout_marginBottom="16dp"/>
+          <Button android:id="@+id/save_btn" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Save"/>
           </LinearLayout>
-          END
+          LAYEOF
 
-      - name: Xposed module config
+      - name: xposed config files
         run: |
-          cat > app/src/main/resources/META-INF/xposed/java_init.list << 'END'
-          com.example.updatelocker.UpdateLockerModule
-          END
-
-          cat > app/src/main/resources/META-INF/xposed/scope.list << 'END'
-          com.android.vending
-          com.aurora.store
-          com.aurora.store.nightly
-          com.huawei.appmarket
-          com.sec.android.app.samsungapps
-          com.valvesoftware.android.steam.community
-          org.fdroid.fdroid
-          foundation.e.apps
-          cm.aptoide.pt
-          cm.aptoidetv.pt
-          cm.aptoide.lite
-          cm.aptoide.pt.dev
-          market.ruplay.store
-          ru.vk.store
-          com.xiaomi.mipicks
-          com.xiaomi.market
-          com.transsnet.store
-          com.xrom.intl.appcenter
-          com.meizu.mstore
-          END
-
-          cat > app/src/main/resources/META-INF/xposed/module.prop << 'END'
+          echo 'com.example.updatelocker.UpdateLockerModule' > app/src/main/resources/META-INF/xposed/java_init.list
+          printf '%s\n' com.android.vending com.aurora.store com.aurora.store.nightly com.huawei.appmarket com.sec.android.app.samsungapps com.valvesoftware.android.steam.community org.fdroid.fdroid foundation.e.apps cm.aptoide.pt cm.aptoidetv.pt cm.aptoide.lite cm.aptoide.pt.dev market.ruplay.store ru.vk.store com.xiaomi.mipicks com.xiaomi.market com.transsnet.store com.xrom.intl.appcenter com.meizu.mstore > app/src/main/resources/META-INF/xposed/scope.list
+          cat > app/src/main/resources/META-INF/xposed/module.prop << 'PROPEOF'
           name=UpdateLocker
-          author=Recreated from ru.mike.updatelocker
-          description=Block auto-updates. Set versionCode to MAX_VALUE so markets think apps are up-to-date.
+          author=Recreated
+          description=Block auto-updates by setting versionCode to MAX_VALUE
           minApiVersion=102
           targetApiVersion=102
           version=1.0
-          END
+          PROPEOF
 
       - name: Constants.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/Constants.java << 'END'
+          cat > app/src/main/java/com/example/updatelocker/Constants.java << 'JAVA1'
           package com.example.updatelocker;
           import java.util.*;
           public class Constants {
               public static final String TAG = "UpdateLocker";
-              public static final String PKG = "com.example.updatelocker";
+              public static final String PREFS_AUTHORITY = "com.example.updatelocker.prefs";
               public static final String PREFS_FILE = "ul_prefs";
-              public static final String PREFS_AUTHORITY = PKG + ".prefs";
-              // 默认 Scope: 19 个应用市场
-              public static final Set<String> MARKET_APPS = Collections.unmodifiableSet(
-                  new HashSet<>(Arrays.asList(
-                      "com.android.vending","com.aurora.store","com.aurora.store.nightly",
-                      "com.huawei.appmarket","com.sec.android.app.samsungapps",
-                      "com.valvesoftware.android.steam.community","org.fdroid.fdroid",
-                      "foundation.e.apps","cm.aptoide.pt","cm.aptoidetv.pt",
-                      "cm.aptoide.lite","cm.aptoide.pt.dev","market.ruplay.store",
-                      "ru.vk.store","com.xiaomi.mipicks","com.xiaomi.market",
-                      "com.transsnet.store","com.xrom.intl.appcenter","com.meizu.mstore"
-                  ))
-              );
-              // Hook 目标类
-              public static final String CLS_PACKAGE_INFO = "android.content.pm.PackageInfo";
-              public static final String CLS_APP_PM = "android.app.ApplicationPackageManager";
+              public static final Set<String> MARKET_APPS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+                  "com.android.vending","com.aurora.store","com.aurora.store.nightly","com.huawei.appmarket",
+                  "com.sec.android.app.samsungapps","com.valvesoftware.android.steam.community","org.fdroid.fdroid",
+                  "foundation.e.apps","cm.aptoide.pt","cm.aptoidetv.pt","cm.aptoide.lite","cm.aptoide.pt.dev",
+                  "market.ruplay.store","ru.vk.store","com.xiaomi.mipicks","com.xiaomi.market",
+                  "com.transsnet.store","com.xrom.intl.appcenter","com.meizu.mstore"
+              )));
           }
-          END
+          JAVA1
 
       - name: PrefsProvider.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/PrefsProvider.java << 'END'
+          cat > app/src/main/java/com/example/updatelocker/PrefsProvider.java << 'JAVA2'
           package com.example.updatelocker;
           import android.content.*;
           import android.database.Cursor;
           import android.database.MatrixCursor;
           import android.net.Uri;
           import android.util.Log;
-          /** 跨进程配置共享 - 像原版 MultiprocessPreferences 一样工作 */
           public class PrefsProvider extends ContentProvider {
-              private static final String TAG = Constants.TAG;
-              private static final int CODE_GET = 1;
-              private static final int CODE_SET = 2;
               private UriMatcher matcher;
-              @Override
-              public boolean onCreate() {
+              @Override public boolean onCreate() {
                   matcher = new UriMatcher(UriMatcher.NO_MATCH);
-                  matcher.addURI(Constants.PREFS_AUTHORITY, "get/*/*", CODE_GET);
-                  matcher.addURI(Constants.PREFS_AUTHORITY, "set/*/*", CODE_SET);
-                  Log.i(TAG, "PrefsProvider created: " + Constants.PREFS_AUTHORITY);
+                  matcher.addURI(Constants.PREFS_AUTHORITY, "get/*/*", 1);
+                  Log.i(Constants.TAG, "Provider created: " + Constants.PREFS_AUTHORITY);
                   return true;
               }
               @Override
-              public Cursor query(Uri uri, String[] proj, String sel, String[] selArgs, String sort) {
-                  Log.i(TAG, "PrefsProvider.query: " + uri);
-                  if (matcher.match(uri) == CODE_GET) {
+              public Cursor query(Uri uri, String[] p, String s, String[] sa, String so) {
+                  Log.i(Constants.TAG, "Provider.query: " + uri);
+                  if (matcher.match(uri) == 1) {
                       String key = uri.getPathSegments().get(1);
-                      String defVal = uri.getPathSegments().get(2);
-                      SharedPreferences prefs = getContext()
-                          .getSharedPreferences(Constants.PREFS_FILE, Context.MODE_PRIVATE);
-                      String val = prefs.getString(key, defVal);
-                      Log.i(TAG, "PrefsProvider: read key=" + key + " value=" + val);
-                      MatrixCursor cursor = new MatrixCursor(new String[]{"value"});
-                      cursor.addRow(new Object[]{val});
-                      return cursor;
+                      String def = uri.getPathSegments().get(2);
+                      SharedPreferences prefs = getContext().getSharedPreferences(Constants.PREFS_FILE, Context.MODE_PRIVATE);
+                      String val = prefs.getString(key, def);
+                      Log.i(Constants.TAG, "Provider read: " + key + "=" + val);
+                      MatrixCursor c = new MatrixCursor(new String[]{"value"});
+                      c.addRow(new Object[]{val});
+                      return c;
                   }
                   return null;
               }
-              @Override
-              public Uri insert(Uri uri, ContentValues values) {
-                  Log.i(TAG, "PrefsProvider.insert: " + uri);
-                  if (matcher.match(uri) == CODE_SET) {
-                      String key = uri.getPathSegments().get(1);
-                      String type = uri.getPathSegments().get(2);
-                      SharedPreferences.Editor editor = getContext()
-                          .getSharedPreferences(Constants.PREFS_FILE, Context.MODE_PRIVATE).edit();
-                      if ("string".equals(type) && values.containsKey("value")) {
-                          editor.putString(key, values.getAsString("value"));
-                      } else if ("bool".equals(type) && values.containsKey("value")) {
-                          editor.putBoolean(key, values.getAsBoolean("value"));
-                      }
-                      editor.apply();
-                      Log.i(TAG, "PrefsProvider: wrote key=" + key + " type=" + type);
-                  }
-                  return uri;
-              }
-              @Override public int delete(Uri uri, String s, String[] strs) { return 0; }
-              @Override public String getType(Uri uri) { return "vnd.android.cursor.item/vnd.updateocker.prefs"; }
-              @Override public int update(Uri uri, ContentValues cv, String s, String[] strs) { return 0; }
+              @Override public String getType(Uri u) { return "vnd.android.cursor.item/vnd.updatelocker"; }
+              @Override public Uri insert(Uri u, ContentValues cv) { return u; }
+              @Override public int delete(Uri u, String s, String[] a) { return 0; }
+              @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
           }
-          END
+          JAVA2
 
       - name: UpdateLockerModule.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/UpdateLockerModule.java << 'END'
+          cat > app/src/main/java/com/example/updatelocker/UpdateLockerModule.java << 'JAVA3'
           package com.example.updatelocker;
-          import android.content.ContentValues;
           import android.content.Context;
           import android.database.Cursor;
           import android.net.Uri;
@@ -279,100 +165,74 @@ jobs:
           import java.util.*;
           import io.github.libxposed.api.XposedModule;
           public class UpdateLockerModule extends XposedModule {
-              private static final String TAG = Constants.TAG;
               @Override
               public void onModuleLoaded(ModuleLoadedParam param) {
-                  Log.i(TAG, "============================================");
-                  Log.i(TAG, "[LIFECYCLE] Module loaded! API=" + param.getApiVersion());
-                  Log.i(TAG, "[LIFECYCLE] Module package: " + getPackageName());
-                  Log.i(TAG, "============================================");
+                  Log.i(Constants.TAG, "===== MODULE LOADED =====");
+                  Log.i(Constants.TAG, "API version: " + param.getApiVersion());
               }
               @Override
               public void onPackageReady(PackageReadyParam param) {
                   String pkg = param.getPackageName();
-                  Log.i(TAG, "[LIFECYCLE] onPackageReady called: " + pkg);
-                  if (!Constants.MARKET_APPS.contains(pkg)) {
-                      Log.i(TAG, "[SKIP] " + pkg + " is not a known market app");
+                  Log.i(Constants.TAG, "onPackageReady: " + pkg);
+                  if (!Constants.MARKET_APPS.contains(pkg)) { return; }
+                  Log.i(Constants.TAG, ">>> HOOKING: " + pkg);
+                  Set<String> apps = readPrefs();
+                  if (apps == null) {
+                      Log.w(Constants.TAG, "Prefs returned null - cannot hook");
                       return;
                   }
-                  Log.i(TAG, "[MATCH] " + pkg + " IS a market app! Will hook.");
-                  // 通过 ContentProvider 读取配置
-                  Set<String> lockedApps = readConfigViaProvider(param);
-                  if (lockedApps == null) {
-                      Log.w(TAG, "[FAIL] Cannot read config - Provider returned null");
+                  if (apps.isEmpty()) {
+                      Log.w(Constants.TAG, "No locked apps configured");
                       return;
                   }
-                  if (lockedApps.isEmpty()) {
-                      Log.w(TAG, "[SKIP] No locked apps configured. Open the module app and save at least one package.");
-                      return;
-                  }
-                  Log.i(TAG, "[CONFIG] Read " + lockedApps.size() + " locked apps: " + lockedApps);
-                  // 注册 Hook
-                  ClassLoader cl = param.getClassLoader();
-                  Log.i(TAG, "[HOOK] ClassLoader=" + cl);
-                  HookManager hooks = new HookManager(this, cl, lockedApps);
-                  hooks.registerAll();
-                  Log.i(TAG, "[DONE] All hooks registered for " + pkg);
+                  Log.i(Constants.TAG, "Locked apps (" + apps.size() + "): " + apps);
+                  HookManager h = new HookManager(this, param.getClassLoader(), apps);
+                  h.registerAll();
+                  Log.i(Constants.TAG, "=== DONE: " + pkg + " ===");
               }
-              /** 通过 ContentProvider 跨进程读取配置 */
-              private Set<String> readConfigViaProvider(P) {
+              private Set<String> readPrefs() {
                   try {
-                      // 获取 Context - 用反射获取 target process 的 Context
-                      ClassLoader cl = param.getClassLoader();
-                      Class<?> ctxClass = Class.forName("android.content.Context", false, cl);
-                      // 尝试通过 ActivityThread 获取 Context
-                      Class<?> atClass = Class.forName("android.app.ActivityThread", false, cl);
-                      Method currApp = atClass.getDeclaredMethod("currentApplication");
-                      Context context = (Context) currApp.invoke(null);
-                      if (context == null) {
-                          Log.w(TAG, "[PROVIDER] Cannot get Context via ActivityThread");
+                      Method m = Class.forName("android.app.ActivityThread").getDeclaredMethod("currentApplication");
+                      Context ctx = (Context) m.invoke(null);
+                      if (ctx == null) { Log.w(Constants.TAG, "Cannot get context"); return null; }
+                      Uri u = Uri.parse("content://" + Constants.PREFS_AUTHORITY + "/get/module_enabled/true");
+                      Cursor c = ctx.getContentResolver().query(u, null, null, null, null);
+                      if (c == null) {
+                          Log.w(Constants.TAG, "ContentProvider not reachable! Check module is installed.");
+                          Log.w(Constants.TAG, "Authority: " + Constants.PREFS_AUTHORITY);
                           return null;
                       }
-                      Uri uri = Uri.parse("content://" + Constants.PREFS_AUTHORITY
-                          + "/get/module_enabled/true");
-                      Log.i(TAG, "[PROVIDER] Querying: " + uri);
-                      Cursor cursor = context.getContentResolver().query(uri, null, null, null, null);
-                      if (cursor == null) {
-                          Log.w(TAG, "[PROVIDER] ContentProvider returned null cursor.");
-                          Log.w(TAG, "[PROVIDER] Is the module app installed and provider exported?");
-                          Log.w(TAG, "[PROVIDER] Authority: " + Constants.PREFS_AUTHORITY);
-                          return null;
+                      String v = "";
+                      if (c.moveToFirst()) v = c.getString(0);
+                      c.close();
+                      Log.i(Constants.TAG, "module_enabled=" + v);
+                      if (!"true".equals(v)) { Log.i(Constants.TAG, "Module disabled in prefs"); return null; }
+                      u = Uri.parse("content://" + Constants.PREFS_AUTHORITY + "/get/locked_apps/");
+                      c = ctx.getContentResolver().query(u, null, null, null, null);
+                      if (c == null) return new HashSet<>();
+                      Set<String> r = new HashSet<>();
+                      if (c.moveToFirst()) {
+                          String raw = c.getString(0);
+                          if (raw != null && !raw.isEmpty()) {
+                              for (String s : raw.split(",")) {
+                                  s = s.trim();
+                                  if (!s.isEmpty()) r.add(s);
+                              }
+                          }
                       }
-                      boolean enabled = true;
-                      if (cursor.moveToFirst()) {
-                          String val = cursor.getString(cursor.getColumnIndex("value"));
-                          enabled = "true".equals(val);
-                          Log.i(TAG, "[PROVIDER] module_enabled = " + enabled);
-                      }
-                      cursor.close();
-                      if (!enabled) {
-                          Log.i(TAG, "[PROVIDER] Module disabled in prefs");
-                          return null;
-                      }
-                      // 读取锁定应用列表
-                      uri = Uri.parse("content://" + Constants.PREFS_AUTHORITY
-                          + "/get/locked_apps/");
-                      cursor = context.getContentResolver().query(uri, null, null, null, null);
-                      if (cursor == null) {
-                          Log.w(TAG, "[PROVIDER] No cursor for locked_apps");
-                          return new HashSet<>();
-                      }
-                      Set<String> apps = new HashSet<>();
-                      if (cursor.moveToFirst()) {
-                          String raw = cursor.getString(cursor.getColumnIndex(" {
- return apps;
+                      c.close();
+                      return r;
                   } catch (Exception e) {
-                      Log.e(TAG, "[PROVIDER] Exception reading config: " + e.getMessage());
-                      Log.e(TAG, "[PROVIDER] Stack: ", e);
+                      Log.e(Constants.TAG, "readPrefs error: " + e.getMessage(), e);
                       return null;
                   }
               }
           }
-          END
+          JAVA3
 
       - name: HookManager.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/HookManager.java << 'END'
+          cat > app/src/main/java/com/example/updatelocker/HookManager.java << 'JAVA4'
           package com.example.updatelocker;
           import android.content.pm.ApplicationInfo;
           import android.content.pm.PackageInfo;
@@ -383,141 +243,116 @@ jobs:
           import java.util.Set;
           import io.github.libxposed.api.XposedInterface;
           public class HookManager {
-              private static final String TAG = Constants.TAG;
               private final XposedInterface xi;
               private final ClassLoader cl;
               private final Set<String> locked;
               public HookManager(XposedInterface xi, ClassLoader cl, Set<String> locked) {
                   this.xi = xi; this.cl = cl; this.locked = locked;
-                  Log.i(TAG, "[HOOKMGR] Created, locked=" + locked.size());
               }
               public void registerAll() {
                   hookGetLongVersionCode();
-                  hookPackageManagerMethods();
+                  hookPMethods();
               }
               private void hookGetLongVersionCode() {
                   try {
-                      Class<?> infoCls = Class.forName(Constants.CLS_PACKAGE_INFO, false, cl);
-                      for (Method m : infoCls.getDeclaredMethods()) {
+                      for (Method m : Class.forName("android.content.pm.PackageInfo", false, cl).getDeclaredMethods()) {
                           if (m.getName().equals("getLongVersionCode") && m.getParameterCount() == 0) {
                               xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                                   Object thiz = chain.getThisObject();
                                   if (thiz instanceof PackageInfo) {
-                                      String pkgName = ((PackageInfo) thiz).packageName;
-                                      if (locked.contains(pkgName)) {
-                                          Log.i(TAG, "[BLOCK] getLongVersionCode(" + pkgName + ") -> MAX");
+                                      String pn = ((PackageInfo)thiz).packageName;
+                                      if (locked.contains(pn)) {
+                                          Log.i(Constants.TAG, "BLOCK getLongVersionCode(" + pn + ")");
                                           return Long.MAX_VALUE;
                                       }
-                                  } else {
-                                      // 如果拿不到 PackageInfo，也返回 MAX（保守策略）
-                                      if (!locked.isEmpty()) return Long.MAX_VALUE;
+                                  } else if (!locked.isEmpty()) {
+                                      return Long.MAX_VALUE;
                                   }
                                   return chain.proceed();
                               });
-                              Log.i(TAG, "[HOOK] PackageInfo.getLongVersionCode() - SUCCESS");
+                              Log.i(Constants.TAG, "HOOK OK: PackageInfo.getLongVersionCode()");
                               return;
                           }
                       }
-                      Log.w(TAG, "[HOOK] getLongVersionCode() method not found");
-                  } catch (Exception e) {
-                      Log.e(TAG, "[HOOK] getLongVersionCode error: " + e.getMessage());
-                  }
+                      Log.w(Constants.TAG, "HOOK FAIL: getLongVersionCode not found");
+                  } catch (Exception e) { Log.e(Constants.TAG, "HOOK FAIL getLongVersionCode", e); }
               }
-              private void hookPackageManagerMethods() {
+              private void hookPMethods() {
                   try {
-                      Class<?> pmCls = Class.forName(Constants.CLS_APP_PM, false, cl);
-                      Log.i(TAG, "[HOOK] Found ApplicationPackageManager: " + pmCls);
-                      int hooked = 0;
-                      for (Method m : pmCls.getDeclaredMethods()) {
-                          String name = m.getName();
-                          switch (name) {
+                      Class<?> pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
+                      Log.i(Constants.TAG, "Found ApplicationPackageManager class");
+                      for (Method m : pm.getDeclaredMethods()) {
+                          switch (m.getName()) {
                               case "getPackageInfo":
-                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                                      Object r = chain.proceed();
+                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                      Object r = c.proceed();
                                       if (r instanceof PackageInfo) {
-                                          PackageInfo pi = (PackageInfo) r;
-                                          if (locked.contains(pi.packageName)) {
-                                              pi.versionCode = Integer.MAX_VALUE;
-                                              Log.i(TAG, "[BLOCK] getPackageInfo(" + pi.packageName + ") vc=" + pi.versionCode);
-                                          }
+                                          PackageInfo pi = (PackageInfo)r;
+                                          if (locked.contains(pi.packageName)) { pi.versionCode = Integer.MAX_VALUE; }
                                       }
                                       return r;
                                   });
-                                  hooked++; Log.i(TAG, "[HOOK] getPackageInfo() OK");
+                                  Log.i(Constants.TAG, "HOOK OK: getPackageInfo()");
                                   break;
                               case "getInstalledPackages":
-                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                                      Object r = chain.proceed();
+                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                      Object r = c.proceed();
                                       if (r instanceof List) {
-                                          int c = 0;
-                                          for (Object o : (List<?>) r) {
+                                          for (Object o : (List<?>)r) {
                                               if (o instanceof PackageInfo) {
-                                                  PackageInfo pi = (PackageInfo) o;
-                                                  if (locked.contains(pi.packageName)) {
-                                                      pi.versionCode = Integer.MAX_VALUE; c++;
-                                                  }
+                                                  PackageInfo pi = (PackageInfo)o;
+                                                  if (locked.contains(pi.packageName)) pi.versionCode = Integer.MAX_VALUE;
                                               }
                                           }
-                                          if (c > 0) Log.i(TAG, "[BLOCK] getInstalledPackages() blocked " + c + " apps");
                                       }
                                       return r;
                                   });
-                                  hooked++; Log.i(TAG, "[HOOK] getInstalledPackages() OK");
+                                  Log.i(Constants.TAG, "HOOK OK: getInstalledPackages()");
                                   break;
                               case "getApplicationInfo":
-                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                                      Object r = chain.proceed();
+                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                      Object r = c.proceed();
                                       if (r instanceof ApplicationInfo) {
-                                          ApplicationInfo ai = (ApplicationInfo) r;
-                                          if (locked.contains(ai.packageName)) {
-                                              setAppInfoMax(ai);
-                                              Log.i(TAG, "[BLOCK] getApplicationInfo(" + ai.packageName + ")");
-                                          }
+                                          ApplicationInfo ai = (ApplicationInfo)r;
+                                          if (locked.contains(ai.packageName)) setMax(ai);
                                       }
                                       return r;
                                   });
-                                  hooked++; Log.i(TAG, "[HOOK] getApplicationInfo() OK");
+                                  Log.i(Constants.TAG, "HOOK OK: getApplicationInfo()");
                                   break;
                               case "getInstalledApplications":
-                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                                      Object r = chain.proceed();
+                                  xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(c -> {
+                                      Object r = c.proceed();
                                       if (r instanceof List) {
-                                          int c = 0;
-                                          for (Object o : (List<?>) r) {
+                                          for (Object o : (List<?>)r) {
                                               if (o instanceof ApplicationInfo) {
-                                                  ApplicationInfo ai = (ApplicationInfo) o;
-                                                  if (locked.contains(ai.packageName)) {
-                                                      setAppInfoMax(ai); c++;
-                                                  }
+                                                  ApplicationInfo ai = (ApplicationInfo)o;
+                                                  if (locked.contains(ai.packageName)) setMax(ai);
                                               }
                                           }
-                                          if (c > 0) Log.i(TAG, "[BLOCK] getInstalledApplications() blocked " + c + " apps");
                                       }
                                       return r;
                                   });
-                                  hooked++; Log.i(TAG, "[HOOK] getInstalledApplications }
+                                  Log.i(Constants.TAG, "HOOK OK: getInstalledApplications()");
+                                  break;
+                          }
                       }
-                      Log.i(TAG, "[HOOK] Total PM methods hooked: " + hooked);
-                  } catch (Exception e) {
-                      Log.e(TAG, "[HOOK] PackageManager hook error: " + e.getMessage(), e);
-                  }
+                  } catch (Exception e) { Log.e(Constants.TAG, "HOOK FAIL PM methods", e); }
               }
-              private void setAppInfoMax(ApplicationInfo ai) {
+              private void setMax(ApplicationInfo ai) {
                   try {
                       Field f = ApplicationInfo.class.getField("versionCode");
                       f.setAccessible(true); f.set(ai, Integer.MAX_VALUE);
                       Field f2 = ApplicationInfo.class.getField("longVersionCode");
                       f2.setAccessible(true); f2.set(ai, Long.MAX_VALUE);
-                  } catch (Exception e) {
-                      Log.w(TAG, "setAppInfoMax failed: " + e.getMessage());
-                  }
+                  } catch (Exception e) { Log.w(Constants.TAG, "setMax error", e); }
               }
           }
-          END
+          JAVA4
 
       - name: MainActivity.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/MainActivity.java << 'END'
+          cat > app/src/main/java/com/example/updatelocker/MainActivity.java << 'JAVA5'
           package com.example.updatelocker;
           import android.app.Activity;
           import android.content.SharedPreferences;
@@ -525,47 +360,34 @@ jobs:
           import android.widget.*;
           import android.util.Log;
           public class MainActivity extends Activity {
-              private static final String TAG = Constants.TAG;
               private SharedPreferences prefs;
               private EditText input;
-              private TextView status;
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
                   setContentView(R.layout.activity_main);
                   prefs = getSharedPreferences(Constants.PREFS_FILE, MODE_PRIVATE);
                   input = findViewById(R.id.apps_input);
-                  status = findViewById(R.id.status);
-                  input.setText(prefs.getString("locked_apps", ""));
-                  String current = prefs.getString("locked_apps", "(empty)");
-                  status.setText("Current config: locked_apps = " + current
-                      + "\nAuthority: " + Constants.PREFS_AUTHORITY
-                      + "\nProvider active: " + (getContentResolver() != null));
-                  findViewById(R.id.save_btn).setOnClickListener(v -> save());
-              }
-              private void save() {
-                  String text = input.getText().toString().trim();
-                  prefs.edit()
-                      .putBoolean("module_enabled", true)
-                      .putString("locked_apps", text)
-                      .apply();
-                  // 也使 prefs 文件全局可读（辅助 XSharedPreferences 兼容）
-                  try {
-                      java.io.File f = new java.io.File(getFilesDir().getParentFile(),
-                          "shared_prefs/" + Constants.PREFS_FILE + ".xml");
-                      if (f.exists()) { f.setReadable(true, false); f.setWritable(true, true); }
-                  } catch (Exception ignored) {}
-                  Log.i(TAG, "Settings saved! locked_apps='" + text + "'");
-                  String msg = text.isEmpty()
-                      ? "Saved! But no apps configured - module will skip all markets."
-                      : "Saved! Restart target market apps to apply.\nLocked: " + text;
-                  Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                  status.setText("Just saved: locked_apps = '" + text + "'");
+                  String cur = prefs.getString("locked_apps", "");
+                  input.setText(cur);
+                  TextView st = findViewById(R.id.status);
+                  st.setText("Current: " + (cur.isEmpty() ? "(none)" : cur));
+                  findViewById(R.id.save_btn).setOnClickListener(v -> {
+                      String t = input.getText().toString().trim();
+                      prefs.edit().putBoolean("module_enabled", true).putString("locked_apps", t).apply();
+                      try {
+                          java.io.File f = new java.io.File(getFilesDir().getParentFile(), "shared_prefs/" + Constants.PREFS_FILE + ".xml");
+                          if (f.exists()) { f.setReadable(true, false); }
+                      } catch (Exception ignored) {}
+                      Log.i(Constants.TAG, "Saved: locked_apps='" + t + "'");
+                      Toast.makeText(this, t.isEmpty() ? "Saved (no apps)" : "Saved: " + t, Toast.LENGTH_LONG).show();
+                      st.setText("Just saved: " + (t.isEmpty() ? "(none)" : t));
+                  });
               }
           }
-          END
+          JAVA5
 
-      - name: Build
+      - name: Build APK
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload
