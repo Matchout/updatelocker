@@ -16,7 +16,7 @@ jobs:
 
       - uses: android-actions/setup-android@v3
 
-      - name: Create
+      - name: Create directories
         run: |
           mkdir -p gradle/wrapper
           mkdir -p app/src/main/java/com/example/updatelocker
@@ -24,17 +24,20 @@ jobs:
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/resources/META-INF/xposed
 
-      - name: Create Gradle Wrapper
-        run         o gradle/w #!/bin/sh
+      - name: Setup Gradle wrapper
+        run: |
+          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar" -o gradle/wrapper/gradle-wrapper.jar
+          cat > gradlew << 'WRAP'
+          #!/bin/sh
           APP_HOME=$( cd "${0%[/\\]*}" > /dev/null && pwd )
           CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
           exec java -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
-          GEOF
+          WRAP
           chmod +x gradlew
 
-      - name: Create settings.gradle.kts
+      - name: settings.gradle.kts
         run: |
-          cat > settings.gradle.kts << 'EOF'
+          cat > settings.gradle.kts << 'A'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
           }
@@ -42,26 +45,28 @@ jobs:
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories { google(); mavenCentral() }
           }
-          rootProject.name = "UpdateLocker include
+          rootProject.name = "UpdateLockerLSPosed"
+          include(":app")
+          A
 
-      - name: Create root build.gradle.kts
+      - name: build.gradle.kts
         run: |
-          cat > build.gradle.kts << 'EOF'
+          cat > build.gradle.kts << 'B'
           plugins {
               id("com.android.application") version "8.2.0" apply false
           }
-          EOF
+          B
 
-      - name: Create gradle.properties
+      - name: gradle.properties
         run: |
-          cat > gradle.properties << 'EOF'
+          cat > gradle.properties << 'C'
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
-          EOF
+          C
 
-      - name: Create gradle-wrapper.properties
+      - name: gradle-wrapper.properties
         run: |
-          cat > gradle/wrapper/gradle-wrapper.properties << 'EOF'
+          cat > gradle/wrapper/gradle-wrapper.properties << 'D'
           distributionBase=GRADLE_USER_HOME
           distributionPath=wrapper/dists
           distributionUrl=https\://services.gradle.org/distributions/gradle-8.5-bin.zip
@@ -69,11 +74,11 @@ jobs:
           validateDistributionUrl=true
           zipStoreBase=GRADLE_USER_HOME
           zipStorePath=wrapper/dists
-          EOF
+          D
 
-      - name: Create app/build.gradle.kts
+      - name: app build.gradle.kts
         run: |
-          cat > app/build.gradle.kts << 'EOF'
+          cat > app/build.gradle.kts << 'E'
           plugins { id("com.android.application") }
           android {
               namespace = "com.example.updatelocker"
@@ -94,11 +99,11 @@ jobs:
           dependencies {
               compileOnly("io.github.libxposed:api:102.0.0")
           }
-          EOF
+          E
 
-      - name: Create AndroidManifest.xml
+      - name: AndroidManifest.xml
         run: |
-          cat > app/src/main/AndroidManifest.xml << 'MANIFEST'
+          cat > app/src/main/AndroidManifest.xml << 'F'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application
@@ -110,21 +115,27 @@ jobs:
                       android:exported="true"
                       android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
                       <intent-filter>
-                          <action android:name="android.actionAIN" />
+                          <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
               </application>
           </manifest>
-          MANIFEST
+          F
 
-      - name: Create strings.xml
+      - name: strings.xml
         run: |
-          cat > app/src/main/res/values/strings.xml << 'EOF'
+          cat > app/src/main/res/values/strings.xml << 'G'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">UpdateLocker</string>
-          version="1.0" encoding="utf-8"?>
+          </resources>
+          G
+
+      - name: activity_main.xml
+        run: |
+          cat > app/src/main/res/layout/activity_main.xml << 'H'
+          <?xml version="1.0" encoding="utf-8"?>
           <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent"
               android:layout_height="match_parent">
@@ -200,7 +211,15 @@ jobs:
                       </LinearLayout>
                       <Switch
                           android:id="@+id/switch_perm_revoke"
-                          android:layout_width=" android ("/>
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"/>
+                  </LinearLayout>
+                  <TextView
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:textSize="14sp"
+                      android:text="Locked Apps (package names, comma separated)"
+                      android:layout_marginBottom="4dp"/>
                   <EditText
                       android:id="@+id/edit_locked_apps"
                       android:layout_width="match_parent"
@@ -220,18 +239,20 @@ jobs:
                       android:textSize="12sp"
                       android:textColor="#888888"
                       android:layout_marginTop="16dp"
-                      android:text="Tip: Restart target market after saving. Principle: set versionCode to Integer.MAX_VALUE so markets think apps are up-to-date."/>
+                      android:text="Tip: Restart target market after saving."/>
               </LinearLayout>
           </ScrollView>
-          LAYOUT
+          H
 
-      - name: Create Xposed module files
+      - name: java_init.list
         run: |
-          cat > app/src/main/resources/META-INF/xposed/java_init.list << 'EOF'
+          cat > app/src/main/resources/META-INF/xposed/java_init.list << 'I'
           com.example.updatelocker.UpdateLockerModule
-          EOF
+          I
 
-          cat > app/src/main/resources/META-INF/xposed/scope.list << 'EOF'
+      - name: scope.list
+        run: |
+          cat > app/src/main/resources/META-INF/xposed/scope.list << 'J'
           com.android.vending
           com.aurora.store
           com.aurora.store.nightly
@@ -240,7 +261,7 @@ jobs:
           com.valvesoftware.android.steam.community
           org.fdroid.fdroid
           foundation.e.apps
-          cm.aptoide.
+          cm.aptoide.pt
           cm.aptoidetv.pt
           cm.aptoide.lite
           cm.aptoide.pt.dev
@@ -249,36 +270,37 @@ jobs:
           com.xiaomi.mipicks
           com.xiaomi.market
           com.transsnet.store
+          com.xrom.intl.appcenter
           com.meizu.mstore
-          EOF
+          J
 
-          cat > app/src/main/resources/META-INF/xposed/module.prop << 'EOF'
+      - name: module.prop
+        run: |
+          cat > app/src/main/resources/META-INF/xposed/module.prop << 'K'
           name=UpdateLocker
           author=Recreated from ru.mike.updatelocker
           description=Block auto-updates by setting versionCode to Integer.MAX_VALUE
           minApiVersion=102
           targetApiVersion=102
           version=1.0
-          EOF
+          K
 
-      - name: Create Constants.java
+      - name: Constants.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/Constants.java << 'EOF'
+          cat > app/src/main/java/com/example/updatelocker/Constants.java << 'L'
           package com.example.updatelocker;
-
           import java.util.Arrays;
           import java.util.HashSet;
           import java.util.Set;
-
           public class Constants {
               public static final Set<String> MARKET_APPS = new HashSet<>(Arrays.asList(
-                  "com.android.vending", "com.aurora.store", "com.aurora.store.nightly",
-                  "com.huawei.appmarket", "com.sec.android.app.samsungapps",
-                  "com.valvesoftware.android.steam.community", "org.fdroid.fdroid",
-                  "foundation.e.apps", "cm.aptoide.pt", "cm.aptoidetv.pt",
-                  "cm.aptoide.lite", "cm.aptoide.pt.dev", "market.ruplay.store",
-                  "ru.vk.store", "com.xiaomi.mipicks", "com.xiaomi.market",
-                  "com.transsnet.store", "com.xrom.intl.appcenter", "com.meizu.mstore"
+                  "com.android.vending","com.aurora.store","com.aurora.store.nightly",
+                  "com.huawei.appmarket","com.sec.android.app.samsungapps",
+                  "com.valvesoftware.android.steam.community","org.fdroid.fdroid",
+                  "foundation.e.apps","cm.aptoide.pt","cm.aptoidetv.pt",
+                  "cm.aptoide.lite","cm.aptoide.pt.dev","market.ruplay.store",
+                  "ru.vk.store","com.xiaomi.mipicks","com.xiaomi.market",
+                  "com.transsnet.store","com.xrom.intl.appcenter","com.meizu.mstore"
               ));
               public static final String CLASS_PACKAGE_INFO = "android.content.pm.PackageInfo";
               public static final String CLASS_APP_PACKAGE_MANAGER = "android.app.ApplicationPackageManager";
@@ -287,48 +309,36 @@ jobs:
               public static final long LONG_VERSION_MAX = Long.MAX_VALUE;
               public static final int INT_VERSION_MAX = Integer.MAX_VALUE;
           }
-          EOF
+          L
 
-      - name: Create UpdateLockerModule.java
+      - name: UpdateLockerModule.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/UpdateLockerModule.java << 'EOF'
+          cat > app/src/main/java/com/example/updatelocker/UpdateLockerModule.java << 'M'
           package com.example.updatelocker;
-
           import android.util.Log;
-
           import java.lang.reflect.Method;
           import java.util.HashSet;
           import java.util.Set;
-
           import io.github.libxposed.api.XposedModule;
-          import io.github.libxposed.api.XposedInterface;
-
           public class UpdateLockerModule extends XposedModule {
-              private static final String TAG = "UpdateL_NAME = "com.example.updatelocker_preferences";
-
+              private static final String TAG = "UpdateLocker";
+              private static final String PREFS_NAME = "com.example.updatelocker_preferences";
               @Override
               public void onPackageReady(PackageReadyParam param) {
                   String pkgName = param.getPackageName();
-                  // 只 Hook 应用市场进程
                   if (!Constants.MARKET_APPS.contains(pkgName)) return;
-
                   ModulePrefs prefs = new ModulePrefs();
                   if (!prefs.load()) return;
                   if (!prefs.isModuleEnabled() || prefs.getLockedApps().isEmpty()) return;
-
                   Log.i(TAG, "Loaded for " + pkgName + ", protecting " + prefs.getLockedApps().size() + " apps");
-
-                  // 关键修正：传递 this（模块自身，实现了 XposedInterface）给 HookManager
                   HookManager hooks = new HookManager(this, param.getClassLoader(), prefs.getLockedApps());
                   hooks.registerAll();
                   if (prefs.isPermRevokeEnabled()) hooks.registerPermRevokeHook();
               }
-
               private static class ModulePrefs {
                   private boolean moduleEnabled = true;
                   private boolean permRevokeEnabled = false;
                   private final Set<String> lockedApps = new HashSet<>();
-
                   boolean load() {
                       try {
                           Class<?> xpClass = Class.forName("de.robv.android.xposed.XSharedPreferences");
@@ -338,10 +348,8 @@ jobs:
                           Method getStr = xpClass.getMethod("getString", String.class, String.class);
                           Method makeReadable = xpClass.getMethod("makeWorldReadable");
                           makeReadable.invoke(prefs);
-
                           moduleEnabled = (boolean) getBool.invoke(prefs, "module_enabled", true);
                           permRevokeEnabled = (boolean) getBool.invoke(prefs, "perm_revoke_enabled", false);
-
                           String apps = (String) getStr.invoke(prefs, "locked_apps", "");
                           if (!apps.isEmpty()) {
                               for (String p : apps.split(",")) {
@@ -355,55 +363,44 @@ jobs:
                           return false;
                       }
                   }
-
                   boolean isModuleEnabled() { return moduleEnabled; }
                   boolean isPermRevokeEnabled() { return permRevokeEnabled; }
                   Set<String> getLockedApps() { return lockedApps; }
               }
           }
-          EOF
+          M
 
-      - name: Create HookManager.java
+      - name: HookManager.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/HookManager.java << 'EOF'
+          cat > app/src/main/java/com/example/updatelocker/HookManager.java << 'N'
           package com.example.updatelocker;
-
           import android.content.pm.ApplicationInfo;
           import android.content.pm.PackageInfo;
           import android.util.Log;
-
           import java.lang.reflect.Field;
           import java.lang.reflect.Method;
           import java.util.List;
           import java.util.Set;
-
           import io.github.libxposed.api.XposedInterface;
-
           public class HookManager {
               private static final String TAG = "UpdateLocker";
-
-              // 关键修正：保存 XposedInterface 引用（即模块实例）
               private final XposedInterface xposed;
               private final ClassLoader classLoader;
               private final Set<String> lockedApps;
-
               public HookManager(XposedInterface xposed, ClassLoader classLoader, Set<String> lockedApps) {
                   this.xposed = xposed;
                   this.classLoader = classLoader;
                   this.lockedApps = lockedApps;
               }
-
               public void registerAll() {
                   hookPackageInfoGetLongVersionCode();
                   hookPackageManagerMethods();
               }
-
               private void hookPackageInfoGetLongVersionCode() {
                   try {
                       Class<?> cls = Class.forName(Constants.CLASS_PACKAGE_INFO, false, classLoader);
                       for (Method m : cls.getDeclaredMethods()) {
                           if (m.getName().equals("getLongVersionCode") && m.getParameterCount() == 0) {
-                              // 关键修正：使用 xposed.hook() 而不是 param.hook()
                               xposed.hook(m).intercept(chain -> {
                                   if (!lockedApps.isEmpty()) return Constants.LONG_VERSION_MAX;
                                   return chain.proceed();
@@ -416,7 +413,6 @@ jobs:
                       Log.w(TAG, "Failed hook getLongVersionCode", e);
                   }
               }
-
               private void hookPackageManagerMethods() {
                   try {
                       Class<?> pmClass = Class.forName(Constants.CLASS_APP_PACKAGE_MANAGER, false, classLoader);
@@ -453,7 +449,8 @@ jobs:
                                   break;
                               case "getApplicationInfo":
                                   xposed.hook(m).intercept(chain -> {
-                                      Object) {
+                                      Object result = chain.proceed();
+                                      if (result instanceof ApplicationInfo) {
                                           ApplicationInfo info = (ApplicationInfo) result;
                                           if (lockedApps.contains(info.packageName))
                                               setAppInfoVersionMax(info);
@@ -484,7 +481,6 @@ jobs:
                       Log.w(TAG, "Failed hook PackageManager methods", e);
                   }
               }
-
               private void setAppInfoVersionMax(ApplicationInfo info) {
                   try {
                       Field vcField = ApplicationInfo.class.getField("versionCode");
@@ -497,7 +493,6 @@ jobs:
                       Log.w(TAG, "setAppInfoVersionMax failed", e);
                   }
               }
-
               public void registerPermRevokeHook() {
                   try {
                       for (String clsName : new String[]{
@@ -527,49 +522,40 @@ jobs:
                   }
               }
           }
-          EOF
+          N
 
-      - name: Create MainActivity.java
+      - name: MainActivity.java
         run: |
-          cat > app/src/main/java/com/example/updatelocker/MainActivity.java << 'EOF'
+          cat > app/src/main/java/com/example/updatelocker/MainActivity.java << 'O'
           package com.example.updatelocker;
-
           import android.app.Activity;
           import android.content.SharedPreferences;
           import android.os.Bundle;
           import android.widget.*;
           import android.view.View;
-
           public class MainActivity extends Activity {
               private EditText lockedAppsInput;
-              private Switch moduleEnabledSwitch;
-              private Switch permRevokeSwitch;
+              private Switch moduleEnabledSwitch, permRevokeSwitch;
               private TextView statusText;
               private SharedPreferences prefs;
-
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
                   setContentView(R.layout.activity_main);
                   prefs = getSharedPreferences("com.example.updatelocker_preferences", MODE_PRIVATE);
-
                   moduleEnabledSwitch = findViewById(R.id.switch_module_enabled);
                   permRevokeSwitch = findViewById(R.id.switch_perm_revoke);
                   lockedAppsInput = findViewById(R.id.edit_locked_apps);
                   statusText = findViewById(R.id.text_status);
-                  Button saveButton = findViewById(R.id.btn_save);
-
+                  findViewById(R.id.btn_save).setOnClickListener(v -> savePreferences());
                   loadPreferences();
-                  saveButton.setOnClickListener(v -> savePreferences());
               }
-
               private void loadPreferences() {
                   moduleEnabledSwitch.setChecked(prefs.getBoolean("module_enabled", true));
                   permRevokeSwitch.setChecked(prefs.getBoolean("perm_revoke_enabled", false));
                   lockedAppsInput.setText(prefs.getString("locked_apps", ""));
                   updateStatus();
               }
-
               private void savePreferences() {
                   prefs.edit()
                       .putBoolean("module_enabled", moduleEnabledSwitch.isChecked())
@@ -579,25 +565,22 @@ jobs:
                   Toast.makeText(this, "Saved! Restart app markets.", Toast.LENGTH_LONG).show();
                   updateStatus();
               }
-
               private void updateStatus() {
                   String text = lockedAppsInput.getText().toString().trim();
                   if (text.isEmpty()) {
                       statusText.setText("Status: No apps locked");
                   } else {
-                      int count = text.split(",").length;
-                      statusText.setText("Status: Locking " + count + " apps across "
-                          + Constants.MARKET_APPS.size() + " markets");
+                      statusText.setText("Status: Locking " + text.split(",").length + " apps across " + Constants.MARKET_APPS.size() + " markets");
                   }
               }
           }
-          EOF
+          O
 
-      - name: Build APK
+      - name: Build
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK
-        usesifact4
+      - name: Upload
+        uses: actions/upload-artifact@v4
         with:
           name: UpdateLocker-LSPosed-v1.0
           path: app/build/outputs/apk/debug/*.apk
