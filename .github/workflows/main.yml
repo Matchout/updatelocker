@@ -276,8 +276,7 @@ jobs:
               @Override
               public void onModuleLoaded(ModuleLoadedParam param) {
                   Log.i(Constants.TAG, "===== [LIFECYCLE] MODULE LOADED =====");
-                  Log.i(Constants.TAG, "api=" + param.getApiVersion()
-                      + " process=" + param.getProcessName()
+                  Log.i(Constants.TAG, "process=" + param.getProcessName()
                       + " systemServer=" + param.isSystemServer());
               }
 
@@ -311,7 +310,6 @@ jobs:
               }
 
               private static boolean isMarket(String pkg) {
-                  // 直接内联市场列表，避免依赖 Constants.MARKET 初始化顺序
                   switch (pkg) {
                       case "com.android.vending":
                       case "com.aurora.store":
@@ -636,7 +634,7 @@ jobs:
           APK=$(ls app/build/outputs/apk/debug/*.apk)
           echo "APK: $APK"
           echo "--- checking xposed entries ---"
-          unzip -l "$APK" | grep -E "META-INF/xposed|classes" | head -20
+          unzip -l "$APK" | grep -E "META-INF/xposed" | head -10
           unzip -p "$APK" META-INF/xposed/java_init.list || echo "!! java_init.list MISSING"
           unzip -p "$APK" META-INF/xposed/module.prop || echo "!! module.prop MISSING"
           unzip -p "$APK" META-INF/xposed/scope.list | head -5 || echo "!! scope.list MISSING"
