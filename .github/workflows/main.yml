@@ -24,7 +24,7 @@ jobs:
 
       - name: Gradle wrapper
         run: |
-          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar" -o gradle/wrapper/gradle-wrapper.jar
+          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v9.5.0/gradle/wrapper/gradle-wrapper.jar" -o gradle/wrapper/gradle-wrapper.jar
           cat > gradlew << 'GEOF'
           #!/bin/sh
           APP_HOME=`dirname "$0"`
@@ -49,7 +49,7 @@ jobs:
           S_EOF
 
           cat > build.gradle.kts << 'R_EOF'
-          plugins { id("com.android.application") version "8.2.0" apply false }
+          plugins { id("com.android.application") version "9.3.0" apply false }
           R_EOF
 
           cat > gradle.properties << 'P_EOF'
@@ -60,7 +60,7 @@ jobs:
           cat > gradle/wrapper/gradle-wrapper.properties << 'W_EOF'
           distributionBase=GRADLE_USER_HOME
           distributionPath=wrapper/dists
-          distributionUrl=https://services.gradle.org/distributions/gradle-8.5-bin.zip
+          distributionUrl=https://services.gradle.org/distributions/gradle-9.5.0-bin.zip
           networkTimeout=10000
           validateDistributionUrl=true
           zipStoreBase=GRADLE_USER_HOME
@@ -73,11 +73,11 @@ jobs:
           plugins { id("com.android.application") }
           android {
               namespace = "com.example.updatelocker"
-              compileSdk = 34
+              compileSdk = 37
               defaultConfig {
                   applicationId = "com.example.updatelocker"
                   minSdk = 26
-                  targetSdk = 34
+                  targetSdk = 37
                   versionCode = 1
                   versionName = "1.0"
               }
@@ -312,7 +312,6 @@ jobs:
           package com.example.updatelocker;
           import android.content.pm.ApplicationInfo;
           import android.content.pm.PackageInfo;
-          import android.util.Log;
           import java.lang.reflect.Field;
           import java.lang.reflect.Method;
           import java.util.List;
