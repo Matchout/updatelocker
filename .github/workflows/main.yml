@@ -97,6 +97,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml << 'MFT_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
               <application
                   android:label="UpdateLocker"
                   android:allowBackup="true"
@@ -633,7 +634,6 @@ jobs:
         run: |
           APK=$(ls app/build/outputs/apk/debug/*.apk)
           echo "APK: $APK"
-          echo "--- checking xposed entries ---"
           unzip -l "$APK" | grep -E "META-INF/xposed" | head -10
           unzip -p "$APK" META-INF/xposed/java_init.list || echo "!! java_init.list MISSING"
           unzip -p "$APK" META-INF/xposed/module.prop || echo "!! module.prop MISSING"
