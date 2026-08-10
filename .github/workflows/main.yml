@@ -77,7 +77,7 @@ jobs:
               defaultConfig {
                   applicationId = "com.example.updatelocker"
                   minSdk = 26
-                  targetSdk = 37
+                  targetSdk = 34
                   versionCode = 1
                   versionName = "1.0"
               }
@@ -397,7 +397,6 @@ jobs:
                           } else if ("getInstalledPackages".equals(n)) {
                               xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                                   .intercept(c -> {
-                                      module.info("[TRIGGER] getInstalledPackages() called");
                                       Object r = c.proceed();
                                       if (r instanceof List) {
                                           int n2 = 0;
