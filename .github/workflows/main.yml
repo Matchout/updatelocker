@@ -6,6 +6,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_FILE: /home/runner/.keystore/updatelocker.jks
+      KEYSTORE_PASS: updatelocker123
+      KEYSTORE_ALIAS: updatelocker
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -13,6 +17,27 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: android-actions/setup-android@v3
+
+      - name: Cache keystore
+        id: cache-keystore
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.keystore
+          key: updatelocker-keystore
+
+      - name: Generate keystore if missing
+        if: steps.cache-keystore.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /home/runner/.keystore
+          keytool -genkeypair -v -keystore /home/runner/.keystore/updatelocker.jks \
+            -alias updatelocker -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass updatelocker123 -keypass updatelocker123 \
+            -dname "CN=UpdateLocker,OU=Dev,O=UpdateLocker,L=City,ST=State,C=CN"
+
+      - name: Set version
+        run: |
+          echo "VERSION_CODE=${{ github.run_number }}" >> $GITHUB_ENV
+          echo "VERSION_NAME=1.0.${{ github.run_number }}" >> $GITHUB_ENV
 
       - name: Create project skeleton
         run: |
@@ -78,10 +103,23 @@ jobs:
                   applicationId = "com.example.updatelocker"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
+                  versionName = System.getenv("VERSION_NAME") ?: "1.0"
               }
-              buildTypes { release { isMinifyEnabled = false } }
+              signingConfigs {
+                  create("release") {
+                      storeFile = file(System.getenv("KEYSTORE_FILE") ?: "/home/runner/.keystore/updatelocker.jks")
+                      storePassword = System.getenv("KEYSTORE_PASS") ?: "updatelocker123"
+                      keyAlias = System.getenv("KEYSTORE_ALIAS") ?: "updatelocker"
+                      keyPassword = System.getenv("KEYSTORE_PASS") ?: "updatelocker123"
+                  }
+              }
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      signingConfig = signingConfigs.getByName("release")
+                  }
+              }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
@@ -319,6 +357,7 @@ jobs:
           import io.github.libxposed.api.XposedInterface;
 
           public class Hooks {
+              private static final boolean DEBUG = false;
               private final MainModule module;
               private final ClassLoader cl;
               private final Set<String> apps;
@@ -330,9 +369,10 @@ jobs:
               }
 
               public void go() {
-                  module.info("[HOOK] begin, classloader=" + cl);
+                  module.info("[HOOK] begin");
                   hookGetLongVersionCode();
                   hookPackageManagerMethods();
+                  module.info("[HOOK] all registered");
               }
 
               private void hookGetLongVersionCode() {
@@ -348,7 +388,7 @@ jobs:
                                           if (thiz instanceof PackageInfo) {
                                               String pn = ((PackageInfo) thiz).packageName;
                                               if (apps.contains(pn)) {
-                                                  module.info("[BLOCK] getLongVersionCode(" + pn + ") -> MAX");
+                                                  if (DEBUG) module.info("[BLOCK] getLongVersionCode(" + pn + ") -> MAX");
                                                   return Long.MAX_VALUE;
                                               }
                                           }
@@ -371,7 +411,6 @@ jobs:
                   Class<?> pm;
                   try {
                       pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
-                      module.info("[HOOK] ApplicationPackageManager = " + pm.getName());
                   } catch (Throwable t) {
                       module.error("[HOOK] load ApplicationPackageManager fail", t);
                       return;
@@ -388,7 +427,7 @@ jobs:
                                           PackageInfo pi = (PackageInfo) r;
                                           if (apps.contains(pi.packageName)) {
                                               pi.versionCode = Integer.MAX_VALUE;
-                                              module.info("[BLOCK] getPackageInfo(" + pi.packageName + ")");
+                                              if (DEBUG) module.info("[BLOCK] getPackageInfo(" + pi.packageName + ")");
                                           }
                                       }
                                       return r;
@@ -409,7 +448,8 @@ jobs:
                                                   }
                                               }
                                           }
-                                          if (n2 > 0) module.info("[BLOCK] getInstalledPackages() faked " + n2 + " apps");
+                                          if (n2 > 0 && DEBUG)
+                                              module.info("[BLOCK] getInstalledPackages() faked " + n2 + " apps");
                                       }
                                       return r;
                                   });
@@ -454,7 +494,7 @@ jobs:
                       Field f2 = ApplicationInfo.class.getField("longVersionCode");
                       f2.setAccessible(true); f2.set(ai, Long.MAX_VALUE);
                   } catch (Throwable t) {
-                      module.warn("[HOOK] setMax error: " + t.getMessage());
+                      if (DEBUG) module.warn("[HOOK] setMax error: " + t.getMessage());
                   }
               }
           }
@@ -604,6 +644,12 @@ jobs:
               }
 
               private void refresh() {
+                  filtered.sort((a, b) -> {
+                      boolean as = selected.contains(a.pkg);
+                      boolean bs = selected.contains(b.pkg);
+                      if (as != bs) return as ? -1 : 1;
+                      return a.label.compareToIgnoreCase(b.label);
+                  });
                   List<String> display = new ArrayList<>();
                   for (AppItem p : filtered) display.add(p.label + "\n" + p.pkg);
                   listView.setAdapter(new ArrayAdapter<>(this,
@@ -626,12 +672,12 @@ jobs:
           }
           C_EOF
 
-      - name: Build APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Build APK (release)
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Verify META-INF entries
         run: |
-          APK=$(ls app/build/outputs/apk/debug/*.apk)
+          APK=$(ls app/build/outputs/apk/release/*.apk)
           echo "APK: $APK"
           unzip -l "$APK" | grep -E "META-INF/xposed" | head -10
           unzip -p "$APK" META-INF/xposed/java_init.list || echo "!! java_init.list MISSING"
@@ -640,5 +686,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: UpdateLocker-API102.apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: UpdateLocker-API102-v${{ github.run_number }}
+          path: app/build/outputs/apk/release/*.apk
