@@ -354,6 +354,7 @@ jobs:
           import java.lang.reflect.Method;
           import java.util.List;
           import java.util.Set;
+          import java.util.concurrent.atomic.AtomicBoolean;
           import io.github.libxposed.api.XposedInterface;
 
           public class Hooks {
@@ -361,6 +362,7 @@ jobs:
               private final MainModule module;
               private final ClassLoader cl;
               private final Set<String> apps;
+              private final AtomicBoolean firstHit = new AtomicBoolean(false);
 
               public Hooks(MainModule module, ClassLoader cl, Set<String> apps) {
                   this.module = module;
@@ -368,11 +370,21 @@ jobs:
                   this.apps = apps;
               }
 
+              private void blockOnce(String detail) {
+                  if (DEBUG) module.info("[BLOCK] " + detail);
+                  if (firstHit.compareAndSet(false, true)) {
+                      module.info("[CONFIRM] update-blocking hit in this process: " + detail);
+                  }
+              }
+
               public void go() {
                   module.info("[HOOK] begin");
                   hookGetLongVersionCode();
-                  hookPackageManagerMethods();
-                  module.info("[HOOK] all registered");
+                  int[] c = hookPackageManagerMethods();
+                  module.info("[HOOK] all registered (getPackageInfo=" + c[0]
+                      + " getInstalledPackages=" + c[1]
+                      + " getApplicationInfo=" + c[2]
+                      + " getInstalledApplications=" + c[3] + ")");
               }
 
               private void hookGetLongVersionCode() {
@@ -388,7 +400,7 @@ jobs:
                                           if (thiz instanceof PackageInfo) {
                                               String pn = ((PackageInfo) thiz).packageName;
                                               if (apps.contains(pn)) {
-                                                  if (DEBUG) module.info("[BLOCK] getLongVersionCode(" + pn + ") -> MAX");
+                                                  blockOnce("getLongVersionCode(" + pn + ") -> MAX");
                                                   return Long.MAX_VALUE;
                                               }
                                           }
@@ -407,13 +419,14 @@ jobs:
                   }
               }
 
-              private void hookPackageManagerMethods() {
+              private int[] hookPackageManagerMethods() {
+                  int[] counts = new int[4];
                   Class<?> pm;
                   try {
                       pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
                   } catch (Throwable t) {
                       module.error("[HOOK] load ApplicationPackageManager fail", t);
-                      return;
+                      return counts;
                   }
                   XposedInterface xi = (XposedInterface) module;
                   for (Method m : pm.getDeclaredMethods()) {
@@ -427,12 +440,12 @@ jobs:
                                           PackageInfo pi = (PackageInfo) r;
                                           if (apps.contains(pi.packageName)) {
                                               pi.versionCode = Integer.MAX_VALUE;
-                                              if (DEBUG) module.info("[BLOCK] getPackageInfo(" + pi.packageName + ")");
+                                              blockOnce("getPackageInfo(" + pi.packageName + ")");
                                           }
                                       }
                                       return r;
                                   });
-                              module.info("[HOOK] OK: getPackageInfo()");
+                              counts[0]++;
                           } else if ("getInstalledPackages".equals(n)) {
                               xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                                   .intercept(c -> {
@@ -448,23 +461,25 @@ jobs:
                                                   }
                                               }
                                           }
-                                          if (n2 > 0 && DEBUG)
-                                              module.info("[BLOCK] getInstalledPackages() faked " + n2 + " apps");
+                                          if (n2 > 0) blockOnce("getInstalledPackages() faked " + n2 + " apps");
                                       }
                                       return r;
                                   });
-                              module.info("[HOOK] OK: getInstalledPackages()");
+                              counts[1]++;
                           } else if ("getApplicationInfo".equals(n)) {
                               xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                                   .intercept(c -> {
                                       Object r = c.proceed();
                                       if (r instanceof ApplicationInfo) {
                                           ApplicationInfo ai = (ApplicationInfo) r;
-                                          if (apps.contains(ai.packageName)) setMax(ai);
+                                          if (apps.contains(ai.packageName)) {
+                                              setMax(ai);
+                                              blockOnce("getApplicationInfo(" + ai.packageName + ")");
+                                          }
                                       }
                                       return r;
                                   });
-                              module.info("[HOOK] OK: getApplicationInfo()");
+                              counts[2]++;
                           } else if ("getInstalledApplications".equals(n)) {
                               xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                                   .intercept(c -> {
@@ -473,18 +488,22 @@ jobs:
                                           for (Object o : (List<?>) r) {
                                               if (o instanceof ApplicationInfo) {
                                                   ApplicationInfo ai = (ApplicationInfo) o;
-                                                  if (apps.contains(ai.packageName)) setMax(ai);
+                                                  if (apps.contains(ai.packageName)) {
+                                                      setMax(ai);
+                                                      blockOnce("getInstalledApplications(" + ai.packageName + ")");
+                                                  }
                                               }
                                           }
                                       }
                                       return r;
                                   });
-                              module.info("[HOOK] OK: getInstalledApplications()");
+                              counts[3]++;
                           }
                       } catch (Throwable t) {
                           module.error("[HOOK] FAIL " + n, t);
                       }
                   }
+                  return counts;
               }
 
               private void setMax(ApplicationInfo ai) {
