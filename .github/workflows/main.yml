@@ -61,6 +61,7 @@ jobs:
 
       - name: Build configs
         run: |
+          # ==== [FILE] settings.gradle.kts ====
           cat > settings.gradle.kts << 'S_EOF'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -73,15 +74,18 @@ jobs:
           include(":app")
           S_EOF
 
+          # ==== [FILE] build.gradle.kts ====
           cat > build.gradle.kts << 'R_EOF'
           plugins { id("com.android.application") version "9.3.0" apply false }
           R_EOF
 
+          # ==== [FILE] gradle.properties ====
           cat > gradle.properties << 'P_EOF'
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           P_EOF
 
+          # ==== [FILE] gradle/wrapper/gradle-wrapper.properties ====
           cat > gradle/wrapper/gradle-wrapper.properties << 'W_EOF'
           distributionBase=GRADLE_USER_HOME
           distributionPath=wrapper/dists
@@ -94,6 +98,7 @@ jobs:
 
       - name: app/build.gradle.kts
         run: |
+          # ==== [FILE] app/build.gradle.kts ====
           cat > app/build.gradle.kts << 'A_EOF'
           plugins { id("com.android.application") }
           android {
@@ -133,6 +138,7 @@ jobs:
 
       - name: AndroidManifest.xml
         run: |
+          # ==== [FILE] app/src/main/AndroidManifest.xml ====
           cat > app/src/main/AndroidManifest.xml << 'M_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -158,6 +164,7 @@ jobs:
 
       - name: Resources
         run: |
+          # ==== [FILE] app/src/main/res/values/strings.xml ====
           cat > app/src/main/res/values/strings.xml << 'ST_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -166,6 +173,7 @@ jobs:
           </resources>
           ST_EOF
 
+          # ==== [FILE] app/src/main/res/layout/activity_main.xml ====
           cat > app/src/main/res/layout/activity_main.xml << 'LM_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -196,6 +204,7 @@ jobs:
           </LinearLayout>
           LM_EOF
 
+          # ==== [FILE] app/src/main/res/layout/activity_apps.xml ====
           cat > app/src/main/res/layout/activity_apps.xml << 'LA_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -224,7 +233,10 @@ jobs:
 
       - name: META-INF xposed entries
         run: |
+          # ==== [FILE] META-INF/xposed/java_init.list ====
           echo 'com.example.updatelocker.MainModule' > app/src/main/resources/META-INF/xposed/java_init.list
+
+          # ==== [FILE] META-INF/xposed/scope.list ====
           cat > app/src/main/resources/META-INF/xposed/scope.list << 'SC_EOF'
           com.android.vending
           com.aurora.store
@@ -238,6 +250,8 @@ jobs:
           ru.vk.store
           com.meizu.mstore
           SC_EOF
+
+          # ==== [FILE] META-INF/xposed/module.prop ====
           cat > app/src/main/resources/META-INF/xposed/module.prop << 'PR_EOF'
           name=UpdateLocker
           author=API102 fork
@@ -248,8 +262,10 @@ jobs:
 
       - name: Constants.java
         run: |
+          # ==== [FILE] app/src/main/java/com/example/updatelocker/Constants.java ====
           cat > app/src/main/java/com/example/updatelocker/Constants.java << 'C_EOF'
           package com.example.updatelocker;
+
           public class Constants {
               public static final String TAG = "UL102";
               public static final String PKG = "com.example.updatelocker";
@@ -260,10 +276,14 @@ jobs:
 
       - name: App.java
         run: |
+          # ==== [FILE] app/src/main/java/com/example/updatelocker/App.java ====
           cat > app/src/main/java/com/example/updatelocker/App.java << 'C_EOF'
           package com.example.updatelocker;
+
           import android.app.Application;
+
           import io.github.libxposed.service.XposedService;
+
           public class App extends Application {
               public static XposedService service = null;
           }
@@ -271,71 +291,128 @@ jobs:
 
       - name: MainModule.java
         run: |
+          # ==== [FILE] app/src/main/java/com/example/updatelocker/MainModule.java ====
           cat > app/src/main/java/com/example/updatelocker/MainModule.java << 'C_EOF'
           package com.example.updatelocker;
+
           import android.content.SharedPreferences;
           import android.util.Log;
-          import java.util.*;
+
+          import java.util.Collections;
+          import java.util.HashSet;
+          import java.util.Set;
+
           import io.github.libxposed.api.XposedModule;
 
           public class MainModule extends XposedModule {
+
               private String myProcess;
+              private String hostPackage;
+
+              // 进程级共享配置，回调实时读取
+              static volatile Set<String> APP_SET = Collections.emptySet();
+
+              private static final Object CONFIG_LOCK = new Object();
+              private static boolean configured = false;
 
               @Override
               public void onModuleLoaded(ModuleLoadedParam param) {
                   myProcess = param.getProcessName();
+                  hostPackage = hostOf(myProcess);
                   info("===== [LIFECYCLE] MODULE LOADED =====");
-                  info("[LIFECYCLE] process=" + myProcess + " systemServer=" + param.isSystemServer());
+                  info("[LIFECYCLE] process=" + myProcess + " host=" + hostPackage
+                          + " systemServer=" + param.isSystemServer());
+              }
+
+              private static String hostOf(String proc) {
+                  if (proc == null) return "";
+                  int i = proc.indexOf(':');
+                  return i > 0 ? proc.substring(0, i) : proc;
               }
 
               @Override
               public void onPackageLoaded(PackageLoadedParam param) {
-                  info("[LIFECYCLE] onPackageLoaded: " + param.getPackageName());
+                  String pkg = param.getPackageName();
+                  if (pkg != null && pkg.equals(hostPackage)) {
+                      info("[LIFECYCLE] onPackageLoaded: " + pkg);
+                  }
               }
 
               @Override
               public void onPackageReady(PackageReadyParam param) {
                   String pkg = param.getPackageName();
+
+                  // 只处理本进程对应的宿主包；同一进程后续加载的嵌入包一律跳过
+                  if (hostPackage != null && hostPackage.length() > 0 && !hostPackage.equals(pkg)) {
+                      info("[SKIP] onPackageReady pkg=" + pkg + " host=" + hostPackage + " (embedded package)");
+                      return;
+                  }
+
                   info("[LIFECYCLE] onPackageReady: " + pkg + " (proc=" + myProcess + ")");
+
+                  boolean installed;
+                  synchronized (CONFIG_LOCK) {
+                      installed = configured;
+                  }
+
                   try {
                       SharedPreferences prefs = getRemotePreferences(Constants.PKG);
                       if (prefs == null) {
                           warn("[CONFIG] getRemotePreferences returned null");
                           return;
                       }
+
                       boolean enabled = prefs.getBoolean(Constants.KEY_ENABLED, true);
                       if (!enabled) {
                           info("[CONFIG] module disabled");
                           return;
                       }
-                      String appsStr = prefs.getString(Constants.KEY_APPS, "");
-                      Set<String> apps = new HashSet<>();
-                      if (appsStr != null && !appsStr.isEmpty()) {
-                          for (String s : appsStr.split(",")) {
-                              s = s.trim();
-                              if (!s.isEmpty()) apps.add(s);
-                          }
-                      }
-                      if (apps.isEmpty()) {
-                          info("[CONFIG] no locked apps, skip");
+
+                      // 配置永远刷新，安装只做一次
+                      Set<String> apps = parseApps(prefs.getString(Constants.KEY_APPS, ""));
+                      APP_SET = Collections.unmodifiableSet(apps);
+
+                      if (installed) {
+                          info("[CONFIG] refreshed (hooks already installed, " + apps.size() + " apps)");
                           return;
                       }
+
                       info("[CONFIG] protecting " + apps.size() + " apps: " + apps);
-                      new Hooks(this, param.getClassLoader(), apps).go();
-                      info("[DONE] hooks registered for " + pkg);
+
+                      int fail = new Hooks(this, param.getClassLoader()).go();
+
+                      if (fail == 0) {
+                          synchronized (CONFIG_LOCK) { configured = true; }
+                          info("[DONE] hooks registered for " + pkg);
+                      } else {
+                          warn("[DONE] partial registration, fail=" + fail + " (will retry on next callback)");
+                      }
                   } catch (Throwable t) {
                       error("[FATAL] onPackageReady exception", t);
                   }
+              }
+
+              private static Set<String> parseApps(String s) {
+                  Set<String> out = new HashSet<>();
+                  if (s != null && !s.isEmpty()) {
+                      for (String x : s.split(",")) {
+                          x = x.trim();
+                          if (!x.isEmpty()) out.add(x);
+                      }
+                  }
+                  return out;
               }
 
               public void info(String msg) {
                   Log.i(Constants.TAG, msg);
                   log(Log.INFO, Constants.TAG, msg);
               }
+
               public void warn(String msg) {
                   Log.w(Constants.TAG, msg);
                   log(Log.WARN, Constants.TAG, msg);
               }
+
               public void error(String msg, Throwable t) {
                   String extra = t == null ? "" : " " + t.getMessage();
                   Log.e(Constants.TAG, msg + extra, t);
@@ -346,70 +423,122 @@ jobs:
 
       - name: Hooks.java
         run: |
+          # ==== [FILE] app/src/main/java/com/example/updatelocker/Hooks.java ====
           cat > app/src/main/java/com/example/updatelocker/Hooks.java << 'C_EOF'
           package com.example.updatelocker;
+
           import android.content.pm.ApplicationInfo;
           import android.content.pm.PackageInfo;
+
           import java.lang.reflect.Field;
           import java.lang.reflect.Method;
+          import java.util.HashSet;
           import java.util.List;
           import java.util.Set;
           import java.util.concurrent.atomic.AtomicBoolean;
+          import java.util.concurrent.atomic.AtomicInteger;
+
           import io.github.libxposed.api.XposedInterface;
 
           public class Hooks {
+
               private static final boolean DEBUG = false;
+
+              // 进程级幂等状态：key = Member 的 toString（含声明类/方法名/参数类型）
+              private static final Set<String> INSTALLED = new HashSet<>();
+              private static final Object INSTALL_LOCK = new Object();
+
+              private static final AtomicBoolean FIRST_HIT = new AtomicBoolean(false);
+
+              // 命中计数器：每次 hook 触发即 +1，不论是否受保护应用
+              private static final AtomicInteger HIT_LONG = new AtomicInteger();
+              private static final AtomicInteger HIT_PKG_INFO = new AtomicInteger();
+              private static final AtomicInteger HIT_PKG_LIST = new AtomicInteger();
+              private static final AtomicInteger HIT_APP_INFO = new AtomicInteger();
+              private static final AtomicInteger HIT_APP_LIST = new AtomicInteger();
+
+              // 反射字段缓存（longVersionCode 为 API 28 字段，低版本静默跳过）
+              private static volatile Field PI_LONG_VC = null;
+              private static volatile boolean piProbed = false;
+              private static volatile Field AI_VC = null;
+              private static volatile Field AI_LONG_VC = null;
+              private static volatile boolean aiProbed = false;
+
               private final MainModule module;
               private final ClassLoader cl;
-              private final Set<String> apps;
-              private final AtomicBoolean firstHit = new AtomicBoolean(false);
 
-              public Hooks(MainModule module, ClassLoader cl, Set<String> apps) {
+              private int nNew = 0;
+              private int nSkip = 0;
+              private int nFail = 0;
+
+              public Hooks(MainModule module, ClassLoader cl) {
                   this.module = module;
                   this.cl = cl;
-                  this.apps = apps;
+              }
+
+              /** 必须在 INSTALL_LOCK 内调用；返回失败数。 */
+              public int go() {
+                  synchronized (INSTALL_LOCK) {
+                      module.info("[HOOK] begin pid=" + android.os.Process.myPid()
+                              + " apps=" + MainModule.APP_SET.size());
+                      hookGetLongVersionCode();
+                      hookPackageManager();
+                      module.info("[HOOK] summary new=" + nNew + " skip=" + nSkip
+                              + " fail=" + nFail + " total=" + INSTALLED.size());
+                      return nFail;
+                  }
+              }
+
+              private void install(Method m, String label, XposedInterface.Hooker hooker) {
+                  String key = m.toString();
+                  if (INSTALLED.contains(key)) {
+                      nSkip++;
+                      return;
+                  }
+                  try {
+                      ((XposedInterface) module).hook(m)
+                              .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                              .intercept(hooker);
+                      INSTALLED.add(key);
+                      nNew++;
+                      module.info("[HOOK] install " + label + " -> NEW");
+                  } catch (Throwable t) {
+                      nFail++;
+                      module.error("[HOOK] install " + label + " -> FAIL", t);
+                  }
               }
 
               private void blockOnce(String detail) {
                   if (DEBUG) module.info("[BLOCK] " + detail);
-                  if (firstHit.compareAndSet(false, true)) {
+                  if (FIRST_HIT.compareAndSet(false, true)) {
                       module.info("[CONFIRM] update-blocking hit in this process: " + detail);
                   }
               }
 
-              public void go() {
-                  module.info("[HOOK] begin");
-                  hookGetLongVersionCode();
-                  int[] c = hookPackageManagerMethods();
-                  module.info("[HOOK] all registered (getPackageInfo=" + c[0]
-                      + " getInstalledPackages=" + c[1]
-                      + " getApplicationInfo=" + c[2]
-                      + " getInstalledApplications=" + c[3] + ")");
+              private void bump(AtomicInteger c, String name) {
+                  int v = c.incrementAndGet();
+                  if (v == 1 || v == 10 || v == 100 || v == 1000 || v == 10000 || v == 100000) {
+                      module.info("[HITS] " + name + "=" + v);
+                  }
               }
 
               private void hookGetLongVersionCode() {
                   try {
-                      Class<?> piClass = Class.forName("android.content.pm.PackageInfo", false, cl);
-                      for (Method m : piClass.getDeclaredMethods()) {
+                      Class<?> pi = Class.forName("android.content.pm.PackageInfo", false, cl);
+                      for (Method m : pi.getDeclaredMethods()) {
                           if ("getLongVersionCode".equals(m.getName()) && m.getParameterCount() == 0) {
-                              try {
-                                  ((XposedInterface) module).hook(m)
-                                      .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                      .intercept(chain -> {
-                                          Object thiz = chain.getThisObject();
-                                          if (thiz instanceof PackageInfo) {
-                                              String pn = ((PackageInfo) thiz).packageName;
-                                              if (apps.contains(pn)) {
-                                                  blockOnce("getLongVersionCode(" + pn + ") -> MAX");
-                                                  return Long.MAX_VALUE;
-                                              }
-                                          }
-                                          return chain.proceed();
-                                      });
-                                  module.info("[HOOK] OK: PackageInfo.getLongVersionCode()");
-                              } catch (Throwable t) {
-                                  module.error("[HOOK] FAIL getLongVersionCode", t);
-                              }
+                              install(m, "getLongVersionCode()", chain -> {
+                                  bump(HIT_LONG, "getLongVersionCode");
+                                  Object thiz = chain.getThisObject();
+                                  if (thiz instanceof PackageInfo) {
+                                      String pn = ((PackageInfo) thiz).packageName;
+                                      if (pn != null && MainModule.APP_SET.contains(pn)) {
+                                          blockOnce("getLongVersionCode(" + pn + ")");
+                                          return Long.MAX_VALUE;
+                                      }
+                                  }
+                                  return chain.proceed();
+                              });
                               return;
                           }
                       }
@@ -419,101 +548,137 @@ jobs:
                   }
               }
 
-              private int[] hookPackageManagerMethods() {
-                  int[] counts = new int[4];
+              private void hookPackageManager() {
                   Class<?> pm;
                   try {
                       pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
                   } catch (Throwable t) {
                       module.error("[HOOK] load ApplicationPackageManager fail", t);
-                      return counts;
+                      return;
                   }
-                  XposedInterface xi = (XposedInterface) module;
+
                   for (Method m : pm.getDeclaredMethods()) {
                       String n = m.getName();
-                      try {
-                          if ("getPackageInfo".equals(n)) {
-                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                  .intercept(c -> {
-                                      Object r = c.proceed();
-                                      if (r instanceof PackageInfo) {
-                                          PackageInfo pi = (PackageInfo) r;
-                                          if (apps.contains(pi.packageName)) {
+                      String label = n + "/" + m.getParameterCount();
+
+                      if ("getPackageInfo".equals(n)) {
+                          install(m, label, chain -> {
+                              bump(HIT_PKG_INFO, "getPackageInfo");
+                              Object r = chain.proceed();
+                              if (r instanceof PackageInfo) {
+                                  PackageInfo pi = (PackageInfo) r;
+                                  if (pi.packageName != null && MainModule.APP_SET.contains(pi.packageName)) {
+                                      pi.versionCode = Integer.MAX_VALUE;
+                                      syncPackageInfoLongVc(pi);
+                                      blockOnce("getPackageInfo(" + pi.packageName + ")");
+                                  }
+                              }
+                              return r;
+                          });
+                      } else if ("getInstalledPackages".equals(n)) {
+                          install(m, label, chain -> {
+                              bump(HIT_PKG_LIST, "getInstalledPackages");
+                              Object r = chain.proceed();
+                              if (r instanceof List) {
+                                  int cnt = 0;
+                                  for (Object o : (List<?>) r) {
+                                      if (o instanceof PackageInfo) {
+                                          PackageInfo pi = (PackageInfo) o;
+                                          if (pi.packageName != null && MainModule.APP_SET.contains(pi.packageName)) {
                                               pi.versionCode = Integer.MAX_VALUE;
-                                              blockOnce("getPackageInfo(" + pi.packageName + ")");
+                                              syncPackageInfoLongVc(pi);
+                                              cnt++;
                                           }
                                       }
-                                      return r;
-                                  });
-                              counts[0]++;
-                          } else if ("getInstalledPackages".equals(n)) {
-                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                  .intercept(c -> {
-                                      Object r = c.proceed();
-                                      if (r instanceof List) {
-                                          int n2 = 0;
-                                          for (Object o : (List<?>) r) {
-                                              if (o instanceof PackageInfo) {
-                                                  PackageInfo pi = (PackageInfo) o;
-                                                  if (apps.contains(pi.packageName)) {
-                                                      pi.versionCode = Integer.MAX_VALUE;
-                                                      n2++;
-                                                  }
-                                              }
-                                          }
-                                          if (n2 > 0) blockOnce("getInstalledPackages() faked " + n2 + " apps");
-                                      }
-                                      return r;
-                                  });
-                              counts[1]++;
-                          } else if ("getApplicationInfo".equals(n)) {
-                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                  .intercept(c -> {
-                                      Object r = c.proceed();
-                                      if (r instanceof ApplicationInfo) {
-                                          ApplicationInfo ai = (ApplicationInfo) r;
-                                          if (apps.contains(ai.packageName)) {
-                                              setMax(ai);
-                                              blockOnce("getApplicationInfo(" + ai.packageName + ")");
+                                  }
+                                  if (cnt > 0) blockOnce("getInstalledPackages() faked " + cnt + " apps");
+                              }
+                              return r;
+                          });
+                      } else if ("getApplicationInfo".equals(n)) {
+                          install(m, label, chain -> {
+                              bump(HIT_APP_INFO, "getApplicationInfo");
+                              Object r = chain.proceed();
+                              if (r instanceof ApplicationInfo) {
+                                  ApplicationInfo ai = (ApplicationInfo) r;
+                                  if (ai.packageName != null && MainModule.APP_SET.contains(ai.packageName)) {
+                                      setMaxApp(ai);
+                                      blockOnce("getApplicationInfo(" + ai.packageName + ")");
+                                  }
+                              }
+                              return r;
+                          });
+                      } else if ("getInstalledApplications".equals(n)) {
+                          install(m, label, chain -> {
+                              bump(HIT_APP_LIST, "getInstalledApplications");
+                              Object r = chain.proceed();
+                              if (r instanceof List) {
+                                  for (Object o : (List<?>) r) {
+                                      if (o instanceof ApplicationInfo) {
+                                          ApplicationInfo ai = (ApplicationInfo) o;
+                                          if (ai.packageName != null && MainModule.APP_SET.contains(ai.packageName)) {
+                                              setMaxApp(ai);
+                                              blockOnce("getInstalledApplications(" + ai.packageName + ")");
                                           }
                                       }
-                                      return r;
-                                  });
-                              counts[2]++;
-                          } else if ("getInstalledApplications".equals(n)) {
-                              xi.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                  .intercept(c -> {
-                                      Object r = c.proceed();
-                                      if (r instanceof List) {
-                                          for (Object o : (List<?>) r) {
-                                              if (o instanceof ApplicationInfo) {
-                                                  ApplicationInfo ai = (ApplicationInfo) o;
-                                                  if (apps.contains(ai.packageName)) {
-                                                      setMax(ai);
-                                                      blockOnce("getInstalledApplications(" + ai.packageName + ")");
-                                                  }
-                                              }
-                                          }
-                                      }
-                                      return r;
-                                  });
-                              counts[3]++;
-                          }
-                      } catch (Throwable t) {
-                          module.error("[HOOK] FAIL " + n, t);
+                                  }
+                              }
+                              return r;
+                          });
                       }
                   }
-                  return counts;
               }
 
-              private void setMax(ApplicationInfo ai) {
-                  try {
-                      Field f = ApplicationInfo.class.getField("versionCode");
-                      f.setAccessible(true); f.set(ai, Integer.MAX_VALUE);
-                      Field f2 = ApplicationInfo.class.getField("longVersionCode");
-                      f2.setAccessible(true); f2.set(ai, Long.MAX_VALUE);
-                  } catch (Throwable t) {
-                      if (DEBUG) module.warn("[HOOK] setMax error: " + t.getMessage());
+              private static void syncPackageInfoLongVc(PackageInfo pi) {
+                  if (!piProbed) {
+                      synchronized (Hooks.class) {
+                          if (!piProbed) {
+                              try {
+                                  PI_LONG_VC = PackageInfo.class.getField("longVersionCode");
+                              } catch (Throwable ignored) {
+                              }
+                              piProbed = true;
+                          }
+                      }
+                  }
+                  Field f = PI_LONG_VC;
+                  if (f != null) {
+                      try {
+                          f.setLong(pi, Long.MAX_VALUE);
+                      } catch (Throwable ignored) {
+                      }
+                  }
+              }
+
+              private static void setMaxApp(ApplicationInfo ai) {
+                  if (!aiProbed) {
+                      synchronized (Hooks.class) {
+                          if (!aiProbed) {
+                              try {
+                                  AI_VC = ApplicationInfo.class.getField("versionCode");
+                              } catch (Throwable ignored) {
+                              }
+                              try {
+                                  AI_LONG_VC = ApplicationInfo.class.getField("longVersionCode");
+                              } catch (Throwable ignored) {
+                              }
+                              aiProbed = true;
+                          }
+                      }
+                  }
+                  Field a = AI_VC;
+                  if (a != null) {
+                      try {
+                          a.setInt(ai, Integer.MAX_VALUE);
+                      } catch (Throwable ignored) {
+                      }
+                  }
+                  Field b = AI_LONG_VC;
+                  if (b != null) {
+                      try {
+                          b.setLong(ai, Long.MAX_VALUE);
+                      } catch (Throwable ignored) {
+                      }
                   }
               }
           }
@@ -521,43 +686,53 @@ jobs:
 
       - name: MainActivity.java
         run: |
+          # ==== [FILE] app/src/main/java/com/example/updatelocker/MainActivity.java ====
           cat > app/src/main/java/com/example/updatelocker/MainActivity.java << 'C_EOF'
           package com.example.updatelocker;
+
           import android.app.Activity;
           import android.content.Intent;
           import android.content.SharedPreferences;
           import android.os.Bundle;
-          import android.widget.*;
+          import android.widget.TextView;
+
           import io.github.libxposed.service.XposedService;
           import io.github.libxposed.service.XposedServiceHelper;
 
           public class MainActivity extends Activity {
+
               private TextView status;
+
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   setContentView(R.layout.activity_main);
                   status = findViewById(R.id.status);
+
                   XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
                       @Override
                       public void onServiceBind(XposedService s) {
                           App.service = s;
                           runOnUiThread(() -> refreshStatus());
                       }
+
                       @Override
                       public void onServiceDied(XposedService s) {
                           App.service = null;
                           runOnUiThread(() -> status.setText("Framework connection lost"));
                       }
                   });
+
                   findViewById(R.id.manage_btn).setOnClickListener(v ->
-                      startActivity(new Intent(this, AppsActivity.class)));
+                          startActivity(new Intent(this, AppsActivity.class)));
               }
+
               @Override
               protected void onResume() {
                   super.onResume();
                   refreshStatus();
               }
+
               private void refreshStatus() {
                   if (App.service == null) {
                       status.setText("Framework not connected yet. Wait...");
@@ -565,7 +740,12 @@ jobs:
                   }
                   SharedPreferences prefs = App.service.getRemotePreferences(Constants.PKG);
                   String apps = prefs.getString(Constants.KEY_APPS, "");
-                  int count = apps == null || apps.isEmpty() ? 0 : apps.split(",").length;
+                  int count = 0;
+                  if (apps != null && !apps.isEmpty()) {
+                      for (String s : apps.split(",")) {
+                          if (!s.trim().isEmpty()) count++;
+                      }
+                  }
                   status.setText("Framework connected\nLocking " + count + " apps");
               }
           }
@@ -573,23 +753,41 @@ jobs:
 
       - name: AppsActivity.java
         run: |
+          # ==== [FILE] app/src/main/java/com/example/updatelocker/AppsActivity.java ====
           cat > app/src/main/java/com/example/updatelocker/AppsActivity.java << 'C_EOF'
           package com.example.updatelocker;
+
           import android.app.Activity;
           import android.content.SharedPreferences;
+          import android.content.pm.PackageInfo;
           import android.content.pm.PackageManager;
           import android.os.Bundle;
-          import android.widget.*;
           import android.text.Editable;
           import android.text.TextWatcher;
-          import java.util.*;
+          import android.widget.ArrayAdapter;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.ListView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
 
           public class AppsActivity extends Activity {
+
               private ListView listView;
               private final List<AppItem> all = new ArrayList<>();
               private final List<AppItem> filtered = new ArrayList<>();
               private final Set<String> selected = new HashSet<>();
-              static class AppItem { String label, pkg; AppItem(String l, String p) { label=l; pkg=p; } }
+
+              static class AppItem {
+                  final String label;
+                  final String pkg;
+                  AppItem(String l, String p) { label = l; pkg = p; }
+              }
 
               @Override
               protected void onCreate(Bundle b) {
@@ -611,11 +809,11 @@ jobs:
                   }
 
                   PackageManager pm = getPackageManager();
-                  List<android.content.pm.PackageInfo> pkgs = pm.getInstalledPackages(0);
-                  Collections.sort(pkgs, (a, b2) ->
-                      a.applicationInfo.loadLabel(pm).toString().compareToIgnoreCase(
-                          b2.applicationInfo.loadLabel(pm).toString()));
-                  for (android.content.pm.PackageInfo p : pkgs) {
+                  List<PackageInfo> pkgs = pm.getInstalledPackages(0);
+                  Collections.sort(pkgs, (a, c) ->
+                          a.applicationInfo.loadLabel(pm).toString().compareToIgnoreCase(
+                                  c.applicationInfo.loadLabel(pm).toString()));
+                  for (PackageInfo p : pkgs) {
                       all.add(new AppItem(p.applicationInfo.loadLabel(pm).toString(), p.packageName));
                   }
                   filtered.addAll(all);
@@ -642,9 +840,9 @@ jobs:
                   }
                   SharedPreferences prefs = App.service.getRemotePreferences(Constants.PKG);
                   prefs.edit()
-                      .putBoolean(Constants.KEY_ENABLED, true)
-                      .putString(Constants.KEY_APPS, sb.toString())
-                      .commit();
+                          .putBoolean(Constants.KEY_ENABLED, true)
+                          .putString(Constants.KEY_APPS, sb.toString())
+                          .commit();
                   Toast.makeText(this, "Saved " + selected.size() + " apps", Toast.LENGTH_LONG).show();
                   finish();
               }
@@ -654,9 +852,11 @@ jobs:
                   if (q.isEmpty()) {
                       filtered.addAll(all);
                   } else {
+                      String lq = q.toLowerCase();
                       for (AppItem p : all) {
-                          if (p.label.toLowerCase().contains(q.toLowerCase())
-                              || p.pkg.toLowerCase().contains(q.toLowerCase())) filtered.add(p);
+                          if (p.label.toLowerCase().contains(lq) || p.pkg.toLowerCase().contains(lq)) {
+                              filtered.add(p);
+                          }
                       }
                   }
                   refresh();
@@ -672,7 +872,7 @@ jobs:
                   List<String> display = new ArrayList<>();
                   for (AppItem p : filtered) display.add(p.label + "\n" + p.pkg);
                   listView.setAdapter(new ArrayAdapter<>(this,
-                      android.R.layout.simple_list_item_multiple_choice, display));
+                          android.R.layout.simple_list_item_multiple_choice, display));
                   listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
                   for (int i = 0; i < filtered.size(); i++) {
                       if (selected.contains(filtered.get(i).pkg)) listView.setItemChecked(i, true);
