@@ -131,6 +131,13 @@ jobs:
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
+
+              // 不跑 release lint：lintVitalRelease 会挂进 assembleRelease，
+              // 对纯 hook 模块没有收益
+              lint {
+                  checkReleaseBuilds = false
+                  abortOnError = false
+              }
           }
           dependencies {
               compileOnly("io.github.libxposed:api:102.0.0")
@@ -225,6 +232,13 @@ jobs:
                   android:layout_width="match_parent"
                   android:layout_height="0dp"
                   android:layout_weight="1"/>
+              <TextView
+                  android:id="@+id/edit_status"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:paddingHorizontal="12dp"
+                  android:paddingVertical="4dp"
+                  android:text="Loading..."/>
               <Button
                   android:id="@+id/done"
                   android:layout_width="match_parent"
@@ -283,11 +297,65 @@ jobs:
           package com.example.updatelocker;
 
           import android.app.Application;
+          import android.os.Handler;
+          import android.os.Looper;
+
+          import java.util.Set;
+          import java.util.concurrent.CopyOnWriteArraySet;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.atomic.AtomicReference;
 
           import io.github.libxposed.service.XposedService;
+          import io.github.libxposed.service.XposedServiceHelper;
 
+          // registerListener 只应调用一次：它内部会直接替掉监听器并清空已缓存的 service，
+          // 旧实现放在 Activity.onCreate 里，每次重建都会丢一次已绑定的服务。
           public class App extends Application {
-              public static XposedService service = null;
+
+              // 读应用列表、写配置都不在主线程做；单线程也顺带把写入串行化了
+              static final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+
+              private static final AtomicReference<XposedService> CONNECTION = new AtomicReference<>();
+
+              // 可见页面的刷新回调；在 onStart/onStop 配对注册，避免泄漏 Activity
+              private static final Set<Runnable> OBSERVERS = new CopyOnWriteArraySet<>();
+              private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
+                      @Override
+                      public void onServiceBind(XposedService s) {
+                          CONNECTION.set(s);
+                          notifyChanged();
+                      }
+
+                      @Override
+                      public void onServiceDied(XposedService s) {
+                          if (CONNECTION.compareAndSet(s, null)) notifyChanged();
+                      }
+                  });
+              }
+
+              static XposedService service() {
+                  return CONNECTION.get();
+              }
+
+              static void observe(Runnable observer) {
+                  OBSERVERS.add(observer);
+              }
+
+              static void stopObserving(Runnable observer) {
+                  OBSERVERS.remove(observer);
+              }
+
+              private static void notifyChanged() {
+                  MAIN.post(() -> {
+                      for (Runnable observer : OBSERVERS) observer.run();
+                  });
+              }
           }
           C_EOF
 
@@ -301,8 +369,8 @@ jobs:
           import android.util.Log;
 
           import java.util.Collections;
-          import java.util.HashSet;
           import java.util.Set;
+          import java.util.TreeSet;
 
           import io.github.libxposed.api.XposedModule;
 
@@ -372,7 +440,9 @@ jobs:
 
                       // 配置永远刷新，安装只做一次
                       Set<String> apps = parseApps(prefs.getString(Constants.KEY_APPS, ""));
-                      APP_SET = Collections.unmodifiableSet(apps);
+                      // 不可变快照 + 整体引用替换：hook 回调要么看到旧名单，要么看到新名单，
+                      // 不会读到半修改的集合
+                      APP_SET = Collections.unmodifiableSet(new TreeSet<>(apps));
 
                       if (installed) {
                           info("[CONFIG] refreshed (hooks already installed, " + apps.size() + " apps)");
@@ -394,8 +464,9 @@ jobs:
                   }
               }
 
+              // TreeSet：名单顺序稳定，日志里的 apps 可以直接逐版对比
               private static Set<String> parseApps(String s) {
-                  Set<String> out = new HashSet<>();
+                  Set<String> out = new TreeSet<>();
                   if (s != null && !s.isEmpty()) {
                       for (String x : s.split(",")) {
                           x = x.trim();
@@ -429,11 +500,15 @@ jobs:
           cat > app/src/main/java/com/example/updatelocker/Hooks.java << 'C_EOF'
           package com.example.updatelocker;
 
+          import android.annotation.SuppressLint;
           import android.content.pm.ApplicationInfo;
           import android.content.pm.PackageInfo;
+          import android.os.Build;
+          import android.os.Parcel;
 
           import java.lang.reflect.Field;
           import java.lang.reflect.Method;
+          import java.util.ArrayList;
           import java.util.HashSet;
           import java.util.List;
           import java.util.Set;
@@ -459,9 +534,13 @@ jobs:
               private static final AtomicInteger HIT_APP_INFO = new AtomicInteger();
               private static final AtomicInteger HIT_APP_LIST = new AtomicInteger();
 
-              // 反射字段缓存（longVersionCode 为 API 28 字段，低版本静默跳过）
-              private static volatile Field PI_LONG_VC = null;
-              private static volatile boolean piProbed = false;
+              // 版本哨兵：高 32 位与低 32 位都取非负最大值，
+              // 让旧的 int 查询与长版本号查询看到同一个「不可升级」结果
+              private static final long LOCKED_LONG_VERSION =
+                      ((long) Integer.MAX_VALUE << 32) | Integer.MAX_VALUE;
+              private static final boolean HAS_LONG_VERSION = Build.VERSION.SDK_INT >= 28;
+
+              // ApplicationInfo 的版本字段反射缓存（两个字段都不可用时静默跳过）
               private static volatile Field AI_VC = null;
               private static volatile Field AI_LONG_VC = null;
               private static volatile boolean aiProbed = false;
@@ -536,7 +615,8 @@ jobs:
                                       String pn = ((PackageInfo) thiz).packageName;
                                       if (pn != null && MainModule.APP_SET.contains(pn)) {
                                           blockOnce("getLongVersionCode(" + pn + ")");
-                                          return Long.MAX_VALUE;
+                                          // 与 PackageInfo 路径共用同一个哨兵，避免两条查询得到不同值
+                                          return LOCKED_LONG_VERSION;
                                       }
                                   }
                                   return chain.proceed();
@@ -570,9 +650,14 @@ jobs:
                               if (r instanceof PackageInfo) {
                                   PackageInfo pi = (PackageInfo) r;
                                   if (pi.packageName != null && MainModule.APP_SET.contains(pi.packageName)) {
-                                      pi.versionCode = Integer.MAX_VALUE;
-                                      syncPackageInfoLongVc(pi);
+                                      // 返回副本，不把伪装后的版本写回宿主/框架缓存的对象
+                                      PackageInfo locked = lockedCopy(pi);
+                                      if (locked == null) {
+                                          applyLockedVersion(pi);
+                                          locked = pi;
+                                      }
                                       blockOnce("getPackageInfo(" + pi.packageName + ")");
+                                      return locked;
                                   }
                               }
                               return r;
@@ -582,18 +667,26 @@ jobs:
                               bump(HIT_PKG_LIST, "getInstalledPackages");
                               Object r = chain.proceed();
                               if (r instanceof List) {
+                                  List<?> original = (List<?>) r;
+                                  List<Object> copy = null;
                                   int cnt = 0;
-                                  for (Object o : (List<?>) r) {
-                                      if (o instanceof PackageInfo) {
-                                          PackageInfo pi = (PackageInfo) o;
-                                          if (pi.packageName != null && MainModule.APP_SET.contains(pi.packageName)) {
-                                              pi.versionCode = Integer.MAX_VALUE;
-                                              syncPackageInfoLongVc(pi);
-                                              cnt++;
-                                          }
+                                  for (int i = 0; i < original.size(); i++) {
+                                      Object o = original.get(i);
+                                      if (!(o instanceof PackageInfo)) continue;
+                                      PackageInfo pi = (PackageInfo) o;
+                                      if (pi.packageName == null || !MainModule.APP_SET.contains(pi.packageName)) continue;
+                                      PackageInfo locked = lockedCopy(pi);
+                                      if (locked == null) {
+                                          applyLockedVersion(pi);
+                                      } else {
+                                          // 只在真的发生替换时才复制列表
+                                          if (copy == null) copy = new ArrayList<>(original);
+                                          copy.set(i, locked);
                                       }
+                                      cnt++;
                                   }
                                   if (cnt > 0) blockOnce("getInstalledPackages() faked " + cnt + " apps");
+                                  return copy == null ? r : copy;
                               }
                               return r;
                           });
@@ -604,8 +697,13 @@ jobs:
                               if (r instanceof ApplicationInfo) {
                                   ApplicationInfo ai = (ApplicationInfo) r;
                                   if (ai.packageName != null && MainModule.APP_SET.contains(ai.packageName)) {
-                                      setMaxApp(ai);
+                                      ApplicationInfo locked = lockedCopyApp(ai);
+                                      if (locked == null) {
+                                          setMaxApp(ai);
+                                          locked = ai;
+                                      }
                                       blockOnce("getApplicationInfo(" + ai.packageName + ")");
+                                      return locked;
                                   }
                               }
                               return r;
@@ -615,15 +713,25 @@ jobs:
                               bump(HIT_APP_LIST, "getInstalledApplications");
                               Object r = chain.proceed();
                               if (r instanceof List) {
-                                  for (Object o : (List<?>) r) {
-                                      if (o instanceof ApplicationInfo) {
-                                          ApplicationInfo ai = (ApplicationInfo) o;
-                                          if (ai.packageName != null && MainModule.APP_SET.contains(ai.packageName)) {
-                                              setMaxApp(ai);
-                                              blockOnce("getInstalledApplications(" + ai.packageName + ")");
-                                          }
+                                  List<?> original = (List<?>) r;
+                                  List<Object> copy = null;
+                                  String first = null;
+                                  for (int i = 0; i < original.size(); i++) {
+                                      Object o = original.get(i);
+                                      if (!(o instanceof ApplicationInfo)) continue;
+                                      ApplicationInfo ai = (ApplicationInfo) o;
+                                      if (ai.packageName == null || !MainModule.APP_SET.contains(ai.packageName)) continue;
+                                      ApplicationInfo locked = lockedCopyApp(ai);
+                                      if (locked == null) {
+                                          setMaxApp(ai);
+                                      } else {
+                                          if (copy == null) copy = new ArrayList<>(original);
+                                          copy.set(i, locked);
                                       }
+                                      if (first == null) first = ai.packageName;
                                   }
+                                  if (first != null) blockOnce("getInstalledApplications(" + first + ")");
+                                  return copy == null ? r : copy;
                               }
                               return r;
                           });
@@ -631,43 +739,68 @@ jobs:
                   }
               }
 
-              private static void syncPackageInfoLongVc(PackageInfo pi) {
-                  if (!piProbed) {
-                      synchronized (Hooks.class) {
-                          if (!piProbed) {
-                              try {
-                                  PI_LONG_VC = PackageInfo.class.getField("longVersionCode");
-                              } catch (Throwable ignored) {
-                              }
-                              piProbed = true;
-                          }
-                      }
-                  }
-                  Field f = PI_LONG_VC;
-                  if (f != null) {
-                      try {
-                          f.setLong(pi, Long.MAX_VALUE);
-                      } catch (Throwable ignored) {
-                      }
+              // API 28 起用公开的 setLongVersionCode 一次写全 versionCode 与 versionCodeMajor，
+              // 不再反射私有字段；低版本只能写整数字段。
+              @SuppressLint("NewApi")
+              private static void applyLockedVersion(PackageInfo pi) {
+                  if (HAS_LONG_VERSION) {
+                      pi.setLongVersionCode(LOCKED_LONG_VERSION);
+                  } else {
+                      pi.versionCode = Integer.MAX_VALUE;
                   }
               }
 
-              private static void setMaxApp(ApplicationInfo ai) {
-                  if (!aiProbed) {
-                      synchronized (Hooks.class) {
-                          if (!aiProbed) {
-                              try {
-                                  AI_VC = ApplicationInfo.class.getField("versionCode");
-                              } catch (Throwable ignored) {
-                              }
-                              try {
-                                  AI_LONG_VC = ApplicationInfo.class.getField("longVersionCode");
-                              } catch (Throwable ignored) {
-                              }
-                              aiProbed = true;
-                          }
-                      }
+              // PackageInfo 经 Parcel 往返复制：宿主拿到的仍是原始值，我们只交出副本。
+              // Parcel 失败时返回 null，由调用方退回原地改写，保证锁定不失效。
+              private static PackageInfo lockedCopy(PackageInfo original) {
+                  Parcel parcel = Parcel.obtain();
+                  try {
+                      original.writeToParcel(parcel, 0);
+                      parcel.setDataPosition(0);
+                      PackageInfo copy = PackageInfo.CREATOR.createFromParcel(parcel);
+                      applyLockedVersion(copy);
+                      return copy;
+                  } catch (Throwable ignored) {
+                      return null;
+                  } finally {
+                      parcel.recycle();
                   }
+              }
+
+              private static ApplicationInfo lockedCopyApp(ApplicationInfo original) {
+                  probeAppFields();
+                  Field vc = AI_VC;
+                  Field longVc = AI_LONG_VC;
+                  if (vc == null && longVc == null) return null;
+                  try {
+                      ApplicationInfo copy = new ApplicationInfo(original);
+                      if (vc != null) vc.setInt(copy, Integer.MAX_VALUE);
+                      if (longVc != null) longVc.setLong(copy, LOCKED_LONG_VERSION);
+                      return copy;
+                  } catch (Throwable ignored) {
+                      return null;
+                  }
+              }
+
+              private static void probeAppFields() {
+                  if (aiProbed) return;
+                  synchronized (Hooks.class) {
+                      if (aiProbed) return;
+                      try {
+                          AI_VC = ApplicationInfo.class.getField("versionCode");
+                      } catch (Throwable ignored) {
+                      }
+                      try {
+                          AI_LONG_VC = ApplicationInfo.class.getField("longVersionCode");
+                      } catch (Throwable ignored) {
+                      }
+                      aiProbed = true;
+                  }
+              }
+
+              // 副本复制不可用时的兼容路径：直接改新拿到的对象。
+              private static void setMaxApp(ApplicationInfo ai) {
+                  probeAppFields();
                   Field a = AI_VC;
                   if (a != null) {
                       try {
@@ -678,7 +811,7 @@ jobs:
                   Field b = AI_LONG_VC;
                   if (b != null) {
                       try {
-                          b.setLong(ai, Long.MAX_VALUE);
+                          b.setLong(ai, LOCKED_LONG_VERSION);
                       } catch (Throwable ignored) {
                       }
                   }
@@ -696,59 +829,75 @@ jobs:
           import android.content.Intent;
           import android.content.SharedPreferences;
           import android.os.Bundle;
+          import android.util.Log;
+          import android.widget.Button;
           import android.widget.TextView;
 
           import io.github.libxposed.service.XposedService;
-          import io.github.libxposed.service.XposedServiceHelper;
 
           public class MainActivity extends Activity {
 
               private TextView status;
+              private Button manage;
+              private final Runnable connectionChanged = this::refreshStatus;
+              // 只采纳最新一次刷新的结果，旧任务回写不会盖掉新状态
+              private int refreshToken;
 
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   setContentView(R.layout.activity_main);
                   status = findViewById(R.id.status);
-
-                  XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
-                      @Override
-                      public void onServiceBind(XposedService s) {
-                          App.service = s;
-                          runOnUiThread(() -> refreshStatus());
-                      }
-
-                      @Override
-                      public void onServiceDied(XposedService s) {
-                          App.service = null;
-                          runOnUiThread(() -> status.setText("Framework connection lost"));
-                      }
-                  });
-
-                  findViewById(R.id.manage_btn).setOnClickListener(v ->
-                          startActivity(new Intent(this, AppsActivity.class)));
+                  manage = (Button) findViewById(R.id.manage_btn);
+                  manage.setOnClickListener(v -> startActivity(new Intent(this, AppsActivity.class)));
               }
 
               @Override
-              protected void onResume() {
-                  super.onResume();
+              protected void onStart() {
+                  super.onStart();
+                  App.observe(connectionChanged);
                   refreshStatus();
               }
 
+              @Override
+              protected void onStop() {
+                  App.stopObserving(connectionChanged);
+                  refreshToken++;
+                  super.onStop();
+              }
+
               private void refreshStatus() {
-                  if (App.service == null) {
+                  final int token = ++refreshToken;
+                  final XposedService service = App.service();
+                  manage.setEnabled(service != null);
+                  if (service == null) {
                       status.setText("Framework not connected yet. Wait...");
                       return;
                   }
-                  SharedPreferences prefs = App.service.getRemotePreferences(Constants.PKG);
-                  String apps = prefs.getString(Constants.KEY_APPS, "");
-                  int count = 0;
-                  if (apps != null && !apps.isEmpty()) {
-                      for (String s : apps.split(",")) {
-                          if (!s.trim().isEmpty()) count++;
+                  status.setText("Reading saved rules...");
+                  App.bgExecutor.execute(() -> {
+                      String message;
+                      try {
+                          SharedPreferences prefs = service.getRemotePreferences(Constants.PKG);
+                          String apps = prefs.getString(Constants.KEY_APPS, "");
+                          int count = 0;
+                          if (apps != null) {
+                              for (String s : apps.split(",")) {
+                                  if (!s.trim().isEmpty()) count++;
+                              }
+                          }
+                          message = "Framework connected\nLocking " + count + " apps";
+                      } catch (RuntimeException error) {
+                          Log.w(Constants.TAG, "Could not read saved rules", error);
+                          message = "Could not read saved settings.";
                       }
-                  }
-                  status.setText("Framework connected\nLocking " + count + " apps");
+                      final String text = message;
+                      runOnUiThread(() -> {
+                          if (token == refreshToken && !isFinishing() && !isDestroyed()) {
+                              status.setText(text);
+                          }
+                      });
+                  });
               }
           }
           C_EOF
@@ -761,134 +910,300 @@ jobs:
 
           import android.app.Activity;
           import android.content.SharedPreferences;
+          import android.content.pm.ApplicationInfo;
           import android.content.pm.PackageInfo;
           import android.content.pm.PackageManager;
           import android.os.Bundle;
           import android.text.Editable;
           import android.text.TextWatcher;
+          import android.util.Log;
+          import android.view.View;
+          import android.view.ViewGroup;
           import android.widget.ArrayAdapter;
           import android.widget.Button;
+          import android.widget.CheckedTextView;
           import android.widget.EditText;
           import android.widget.ListView;
+          import android.widget.TextView;
           import android.widget.Toast;
 
           import java.util.ArrayList;
-          import java.util.Collections;
           import java.util.HashSet;
           import java.util.List;
+          import java.util.Locale;
           import java.util.Set;
+          import java.util.TreeSet;
+
+          import io.github.libxposed.service.XposedService;
 
           public class AppsActivity extends Activity {
 
+              private static final String DRAFT_APPS = "draft_apps";
+              private static final String DRAFT_LOADED = "draft_loaded";
+
               private ListView listView;
+              private Button done;
+              private EditText search;
+              private TextView editStatus;
               private final List<AppItem> all = new ArrayList<>();
+              // 同一个适配器 + 同一个可见列表，不再每改一个字都重建适配器
               private final List<AppItem> filtered = new ArrayList<>();
               private final Set<String> selected = new HashSet<>();
+              private final Runnable connectionChanged = this::loadConfigIfNeeded;
+              private ArrayAdapter<AppItem> adapter;
+              private boolean configLoaded;
+              private boolean appsLoaded;
+              private boolean loadingConfig;
+              private boolean saving;
 
               static class AppItem {
                   final String label;
                   final String pkg;
-                  AppItem(String l, String p) { label = l; pkg = p; }
+                  final String searchText;
+                  AppItem(String l, String p) {
+                      label = l;
+                      pkg = p;
+                      searchText = (l + "\n" + p).toLowerCase(Locale.ROOT);
+                  }
+                  @Override
+                  public String toString() { return label + "\n" + pkg; }
               }
 
               @Override
-              protected void onCreate(Bundle b) {
-                  super.onCreate(b);
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
                   setContentView(R.layout.activity_apps);
                   setTitle("Select Apps to Lock");
                   listView = findViewById(R.id.list);
-                  EditText search = findViewById(R.id.search);
+                  search = findViewById(R.id.search);
+                  editStatus = findViewById(R.id.edit_status);
+                  done = findViewById(R.id.done);
 
-                  if (App.service != null) {
-                      SharedPreferences prefs = App.service.getRemotePreferences(Constants.PKG);
-                      String saved = prefs.getString(Constants.KEY_APPS, "");
-                      if (saved != null && !saved.isEmpty()) {
-                          for (String s : saved.split(",")) {
-                              s = s.trim();
-                              if (!s.isEmpty()) selected.add(s);
-                          }
+                  // 旋转/重建时优先恢复草稿，并记为已加载，避免被磁盘上的旧值覆盖
+                  boolean restored = restoreDraft(state);
+
+                  adapter = new ArrayAdapter<AppItem>(this,
+                          android.R.layout.simple_list_item_multiple_choice, filtered) {
+                      @Override
+                      public View getView(int position, View convertView, ViewGroup parent) {
+                          CheckedTextView row = (CheckedTextView) super.getView(position, convertView, parent);
+                          row.setChecked(selected.contains(filtered.get(position).pkg));
+                          return row;
                       }
-                  }
-
-                  PackageManager pm = getPackageManager();
-                  List<PackageInfo> pkgs = pm.getInstalledPackages(0);
-                  Collections.sort(pkgs, (a, c) ->
-                          a.applicationInfo.loadLabel(pm).toString().compareToIgnoreCase(
-                                  c.applicationInfo.loadLabel(pm).toString()));
-                  for (PackageInfo p : pkgs) {
-                      all.add(new AppItem(p.applicationInfo.loadLabel(pm).toString(), p.packageName));
-                  }
-                  filtered.addAll(all);
+                  };
+                  listView.setAdapter(adapter);
+                  // 勾选状态完全由 adapter 根据 selected 决定；开启 MULTIPLE 会让 ListView
+                  // 自己也维护一份状态，两者叠加会出现点了反而抵消的现象
+                  listView.setChoiceMode(ListView.CHOICE_MODE_NONE);
+                  // 只在这里装一次监听器：旧实现在每次 refresh 里重装，适配器也被反复重建
+                  listView.setOnItemClickListener((parent, view, pos, id) -> {
+                      if (!canEdit()) return;
+                      String pkg = filtered.get(pos).pkg;
+                      if (!selected.remove(pkg)) selected.add(pkg);
+                      adapter.notifyDataSetChanged();
+                      render();
+                  });
 
                   search.addTextChangedListener(new TextWatcher() {
                       public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
-                      public void onTextChanged(CharSequence s, int st, int b2, int c) { filter(s.toString()); }
+                      public void onTextChanged(CharSequence s, int st, int b2, int c) { filter(); }
                       public void afterTextChanged(Editable s) {}
                   });
 
-                  refresh();
-                  findViewById(R.id.done).setOnClickListener(v -> save());
+                  done.setOnClickListener(v -> save());
+                  render();
+                  loadInstalledApps();
+                  if (!restored) loadConfigIfNeeded();
+              }
+
+              @Override
+              protected void onStart() {
+                  super.onStart();
+                  App.observe(connectionChanged);
+                  loadConfigIfNeeded();
+              }
+
+              @Override
+              protected void onStop() {
+                  App.stopObserving(connectionChanged);
+                  super.onStop();
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle state) {
+                  super.onSaveInstanceState(state);
+                  if (configLoaded) {
+                      state.putStringArrayList(DRAFT_APPS, new ArrayList<>(selected));
+                      state.putBoolean(DRAFT_LOADED, true);
+                  }
+              }
+
+              private boolean restoreDraft(Bundle state) {
+                  ArrayList<String> draft = state == null ? null : state.getStringArrayList(DRAFT_APPS);
+                  if (draft == null) return false;
+                  selected.addAll(draft);
+                  configLoaded = state.getBoolean(DRAFT_LOADED);
+                  return configLoaded;
+              }
+
+              // 读应用列表可能耗时几百毫秒，不能在 onCreate 里同步做
+              private void loadInstalledApps() {
+                  final PackageManager pm = getPackageManager();
+                  App.bgExecutor.execute(() -> {
+                      List<AppItem> items = new ArrayList<>();
+                      try {
+                          for (PackageInfo info : pm.getInstalledPackages(0)) {
+                              if (info.packageName == null) continue;
+                              ApplicationInfo ai = info.applicationInfo;
+                              String label = ai == null ? info.packageName : ai.loadLabel(pm).toString();
+                              items.add(new AppItem(label, info.packageName));
+                          }
+                      } catch (RuntimeException error) {
+                          Log.w(Constants.TAG, "Could not list installed apps", error);
+                          runOnUiThread(() -> {
+                              if (isActive()) {
+                                  Toast.makeText(this, "Could not load installed apps", Toast.LENGTH_LONG).show();
+                                  render();
+                              }
+                          });
+                          return;
+                      }
+                      final List<AppItem> loaded = items;
+                      runOnUiThread(() -> {
+                          if (!isActive()) return;
+                          all.clear();
+                          all.addAll(loaded);
+                          appsLoaded = true;
+                          filter();
+                      });
+                  });
+              }
+
+              private void loadConfigIfNeeded() {
+                  final XposedService service = App.service();
+                  if (service == null || configLoaded || loadingConfig) {
+                      render();
+                      return;
+                  }
+                  loadingConfig = true;
+                  render();
+                  App.bgExecutor.execute(() -> {
+                      LockSnapshot loaded;
+                      try {
+                          SharedPreferences prefs = service.getRemotePreferences(Constants.PKG);
+                          String saved = prefs.getString(Constants.KEY_APPS, "");
+                          Set<String> pkgs = new TreeSet<>();
+                          if (saved != null) {
+                              for (String s : saved.split(",")) {
+                                  String t = s.trim();
+                                  if (!t.isEmpty()) pkgs.add(t);
+                              }
+                          }
+                          loaded = new LockSnapshot(pkgs);
+                      } catch (RuntimeException error) {
+                          Log.w(Constants.TAG, "Could not read saved rules", error);
+                          loaded = null;
+                      }
+                      final LockSnapshot result = loaded;
+                      runOnUiThread(() -> {
+                          if (!isActive()) return;
+                          loadingConfig = false;
+                          if (result == null) {
+                              Toast.makeText(this, "Could not read saved settings", Toast.LENGTH_LONG).show();
+                          } else if (App.service() != service) {
+                              // 换了一个框架连接，重新读
+                              loadConfigIfNeeded();
+                              return;
+                          } else {
+                              selected.addAll(result.packages);
+                              configLoaded = true;
+                              filter();
+                          }
+                          render();
+                      });
+                  });
+              }
+
+              private static final class LockSnapshot {
+                  final Set<String> packages;
+                  LockSnapshot(Set<String> packages) { this.packages = packages; }
               }
 
               private void save() {
-                  StringBuilder sb = new StringBuilder();
-                  for (String s : selected) {
-                      if (sb.length() > 0) sb.append(",");
-                      sb.append(s);
-                  }
-                  if (App.service == null) {
-                      Toast.makeText(this, "Framework not connected!", Toast.LENGTH_LONG).show();
-                      return;
-                  }
-                  SharedPreferences prefs = App.service.getRemotePreferences(Constants.PKG);
-                  prefs.edit()
-                          .putBoolean(Constants.KEY_ENABLED, true)
-                          .putString(Constants.KEY_APPS, sb.toString())
-                          .commit();
-                  Toast.makeText(this, "Saved " + selected.size() + " apps", Toast.LENGTH_LONG).show();
-                  finish();
-              }
-
-              private void filter(String q) {
-                  filtered.clear();
-                  if (q.isEmpty()) {
-                      filtered.addAll(all);
-                  } else {
-                      String lq = q.toLowerCase();
-                      for (AppItem p : all) {
-                          if (p.label.toLowerCase().contains(lq) || p.pkg.toLowerCase().contains(lq)) {
-                              filtered.add(p);
-                          }
+                  final XposedService service = App.service();
+                  if (service == null || !canEdit()) return;
+                  // 排序后写入：名单稳定，面板里也容易核对
+                  final String csv = String.join(",", new TreeSet<>(selected));
+                  final int count = selected.size();
+                  saving = true;
+                  render();
+                  App.bgExecutor.execute(() -> {
+                      boolean ok = false;
+                      try {
+                          ok = service.getRemotePreferences(Constants.PKG)
+                                  .edit()
+                                  .putBoolean(Constants.KEY_ENABLED, true)
+                                  .putString(Constants.KEY_APPS, csv)
+                                  .commit();
+                      } catch (RuntimeException error) {
+                          Log.w(Constants.TAG, "Could not save rules", error);
                       }
-                  }
-                  refresh();
+                      final boolean confirmed = ok;
+                      runOnUiThread(() -> {
+                          if (!isActive()) return;
+                          saving = false;
+                          if (confirmed) {
+                              Toast.makeText(this, "Saved " + count + " apps", Toast.LENGTH_LONG).show();
+                              finish();
+                          } else {
+                              // 提交未获确认：保留当前编辑，不要假装成功
+                              Toast.makeText(this, "Settings were not confirmed. Try again.",
+                                      Toast.LENGTH_LONG).show();
+                              render();
+                          }
+                      });
+                  });
               }
 
-              private void refresh() {
+              private void filter() {
+                  String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+                  filtered.clear();
+                  for (AppItem item : all) {
+                      if (item.searchText.contains(q)) filtered.add(item);
+                  }
                   filtered.sort((a, b) -> {
                       boolean as = selected.contains(a.pkg);
                       boolean bs = selected.contains(b.pkg);
                       if (as != bs) return as ? -1 : 1;
-                      return a.label.compareToIgnoreCase(b.label);
+                      int order = a.label.compareToIgnoreCase(b.label);
+                      return order != 0 ? order : a.pkg.compareTo(b.pkg);
                   });
-                  List<String> display = new ArrayList<>();
-                  for (AppItem p : filtered) display.add(p.label + "\n" + p.pkg);
-                  listView.setAdapter(new ArrayAdapter<>(this,
-                          android.R.layout.simple_list_item_multiple_choice, display));
-                  listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
-                  for (int i = 0; i < filtered.size(); i++) {
-                      if (selected.contains(filtered.get(i).pkg)) listView.setItemChecked(i, true);
-                  }
-                  listView.setOnItemClickListener((parent, view, pos, id) -> {
-                      String p = filtered.get(pos).pkg;
-                      if (selected.contains(p)) selected.remove(p); else selected.add(p);
-                      updateDone();
-                  });
-                  updateDone();
+                  adapter.notifyDataSetChanged();
+                  render();
               }
 
-              private void updateDone() {
-                  ((Button) findViewById(R.id.done)).setText("Done (" + selected.size() + ")");
+              private void render() {
+                  boolean editable = canEdit();
+                  done.setEnabled(editable);
+                  done.setText("Done (" + selected.size() + ")");
+                  search.setEnabled(appsLoaded && !saving);
+                  if (saving) {
+                      editStatus.setText("Saving...");
+                  } else if (App.service() == null) {
+                      editStatus.setText("Framework not connected");
+                  } else if (!configLoaded || !appsLoaded) {
+                      editStatus.setText("Loading...");
+                  } else {
+                      editStatus.setText("After saving, restart the store if it still uses the old rules.");
+                  }
+              }
+
+              private boolean canEdit() {
+                  return configLoaded && appsLoaded && App.service() != null && !saving;
+              }
+
+              private boolean isActive() {
+                  return !isFinishing() && !isDestroyed();
               }
           }
           C_EOF
