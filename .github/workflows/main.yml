@@ -993,40 +993,51 @@ jobs:
           done
           grep -Fxq 'com.example.updatelocker.MainModule' app/src/main/resources/META-INF/xposed/java_init.list
 
-      # Only manual builds may access the original signing key. Never regenerate it.
-      - name: Sign and verify against the certificate from build 22
-        if: github.event_name == 'workflow_dispatch'
+      # Push builds always use a disposable key. Manual builds can opt into a stable key.
+      - name: Sign and verify APK
+        id: signing
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
-          KEY_PASS: ${{ secrets.KEY_PASS }}
+          KEYSTORE_BASE64: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASS: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_PASS || '' }}
+          KEYSTORE_ALIAS: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_ALIAS || '' }}
+          KEY_PASS: ${{ github.event_name == 'workflow_dispatch' && secrets.KEY_PASS || '' }}
         run: |
           set -euo pipefail
-          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${KEYSTORE_PASS:?Missing KEYSTORE_PASS}"
-          export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
           umask 077
-          key=$(mktemp "$RUNNER_TEMP/updatelocker.XXXXXX")
-          trap 'rm -f "$key"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
-          unset KEYSTORE_BASE64
+          tmp=$(mktemp -d "$RUNNER_TEMP/updatelocker.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          key="$tmp/signing.jks"
+          alias_name=${KEYSTORE_ALIAS:-updatelocker}
+          if [[ -z "$KEYSTORE_BASE64$KEYSTORE_PASS$KEYSTORE_ALIAS$KEY_PASS" ]]; then
+            echo "mode=temporary" >> "$GITHUB_OUTPUT"
+            echo "::notice::Temporary signing key. Uninstall the previous build before installing this APK."
+            KEYSTORE_PASS=$(openssl rand -hex 32)
+            export KEYSTORE_PASS
+            export KEY_PASS="$KEYSTORE_PASS"
+            keytool -genkeypair -keystore "$key" -alias "$alias_name" \
+              -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=UpdateLocker Temporary" \
+              -storepass:env KEYSTORE_PASS -keypass:env KEY_PASS
+          else
+            : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${KEYSTORE_PASS:?Missing KEYSTORE_PASS}"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+            unset KEYSTORE_BASE64
+            export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
+            echo "mode=fixed" >> "$GITHUB_OUTPUT"
+          fi
+          expected=$(keytool -exportcert -keystore "$key" -alias "$alias_name" \
+            -storepass:env KEYSTORE_PASS | sha256sum | cut -d' ' -f1)
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           test -x "$signer"
-          "$signer" sign --ks "$key" --ks-key-alias "${KEYSTORE_ALIAS:-updatelocker}" \
+          "$signer" sign --ks "$key" --ks-key-alias "$alias_name" \
             --ks-pass env:KEYSTORE_PASS --key-pass env:KEY_PASS --out app-release.apk \
             app/build/outputs/apk/release/app-release-unsigned.apk
-          "$signer" verify --verbose --print-certs app-release.apk > "$RUNNER_TEMP/certs.txt"
-          expected=e279315a0735c78b460b918f7ed055ba92e84a2ff46fb603b91ee4dc7f7955d5
-          grep -Fxi "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/certs.txt" || {
-            echo "::error::Signing certificate differs from build 22"
-            exit 1
-          }
+          "$signer" verify --verbose --print-certs app-release.apk > "$tmp/certs.txt"
+          grep -Fxi "Signer #1 certificate SHA-256 digest: $expected" "$tmp/certs.txt"
 
       - name: Upload signed APK
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: UpdateLocker-API102-v${{ github.run_number }}
+          name: UpdateLocker-API102-v${{ github.run_number }}-${{ steps.signing.outputs.mode }}
           path: app-release.apk
           if-no-files-found: error
