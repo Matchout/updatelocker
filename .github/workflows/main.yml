@@ -2,16 +2,17 @@ name: Build UpdateLocker LSPosed API102 Fork
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/main.yml']
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      KEYSTORE_FILE: /home/runner/.keystore/updatelocker.jks
-      KEYSTORE_PASS: updatelocker123
-      KEYSTORE_ALIAS: updatelocker
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -20,21 +21,10 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Cache keystore
-        id: cache-keystore
-        uses: actions/cache@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          path: /home/runner/.keystore
-          key: updatelocker-keystore
-
-      - name: Generate keystore if missing
-        if: steps.cache-keystore.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p /home/runner/.keystore
-          keytool -genkeypair -v -keystore /home/runner/.keystore/updatelocker.jks \
-            -alias updatelocker -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass updatelocker123 -keypass updatelocker123 \
-            -dname "CN=UpdateLocker,OU=Dev,O=UpdateLocker,L=City,ST=State,C=CN"
+          gradle-version: '9.5.0'
+          cache-disabled: true
 
       - name: Set version
         run: |
@@ -43,23 +33,10 @@ jobs:
 
       - name: Create project skeleton
         run: |
-          mkdir -p gradle/wrapper
           mkdir -p app/src/main/java/com/example/updatelocker
           mkdir -p app/src/main/res/layout
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/resources/META-INF/xposed
-
-      - name: Gradle wrapper
-        run: |
-          curl -sL "https://raw.githubusercontent.com/gradle/gradle/v9.5.0/gradle/wrapper/gradle-wrapper.jar" -o gradle/wrapper/gradle-wrapper.jar
-          cat > gradlew << 'GEOF'
-          #!/bin/sh
-          APP_HOME=`dirname "$0"`
-          APP_HOME=`cd "$APP_HOME" && pwd`
-          CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
-          exec java -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
-          GEOF
-          chmod +x gradlew
 
       - name: Build configs
         run: |
@@ -87,17 +64,6 @@ jobs:
           android.useAndroidX=true
           P_EOF
 
-          # ==== [FILE] gradle/wrapper/gradle-wrapper.properties ====
-          cat > gradle/wrapper/gradle-wrapper.properties << 'W_EOF'
-          distributionBase=GRADLE_USER_HOME
-          distributionPath=wrapper/dists
-          distributionUrl=https://services.gradle.org/distributions/gradle-9.5.0-bin.zip
-          networkTimeout=10000
-          validateDistributionUrl=true
-          zipStoreBase=GRADLE_USER_HOME
-          zipStorePath=wrapper/dists
-          W_EOF
-
       - name: app/build.gradle.kts
         run: |
           # ==== [FILE] app/build.gradle.kts ====
@@ -113,30 +79,9 @@ jobs:
                   versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
                   versionName = System.getenv("VERSION_NAME") ?: "1.0"
               }
-              signingConfigs {
-                  create("release") {
-                      storeFile = file(System.getenv("KEYSTORE_FILE") ?: "/home/runner/.keystore/updatelocker.jks")
-                      storePassword = System.getenv("KEYSTORE_PASS") ?: "updatelocker123"
-                      keyAlias = System.getenv("KEYSTORE_ALIAS") ?: "updatelocker"
-                      keyPassword = System.getenv("KEYSTORE_PASS") ?: "updatelocker123"
-                  }
-              }
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                      signingConfig = signingConfigs.getByName("release")
-                  }
-              }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              // 不跑 release lint：lintVitalRelease 会挂进 assembleRelease，
-              // 对纯 hook 模块没有收益
-              lint {
-                  checkReleaseBuilds = false
-                  abortOnError = false
               }
           }
           dependencies {
@@ -369,111 +314,56 @@ jobs:
           import android.util.Log;
 
           import java.util.Collections;
+          import java.util.HashSet;
           import java.util.Set;
-          import java.util.TreeSet;
 
           import io.github.libxposed.api.XposedModule;
 
           public class MainModule extends XposedModule {
 
-              private String myProcess;
-              private String hostPackage;
-
-              // 进程级共享配置，回调实时读取
               static volatile Set<String> APP_SET = Collections.emptySet();
+              // Keep both references alive even when preferences use weak listeners.
+              private SharedPreferences prefs;
+              private final SharedPreferences.OnSharedPreferenceChangeListener changes = (p, key) -> {
+                  if (key == null || Constants.KEY_APPS.equals(key) || Constants.KEY_ENABLED.equals(key)) {
+                      refresh(p);
+                  }
+              };
 
-              private static final Object CONFIG_LOCK = new Object();
-              private static boolean configured = false;
-
-              @Override
-              public void onModuleLoaded(ModuleLoadedParam param) {
-                  myProcess = param.getProcessName();
-                  hostPackage = hostOf(myProcess);
-                  info("===== [LIFECYCLE] MODULE LOADED =====");
-                  info("[LIFECYCLE] process=" + myProcess + " host=" + hostPackage
-                          + " systemServer=" + param.isSystemServer());
-              }
-
-              private static String hostOf(String proc) {
-                  if (proc == null) return "";
-                  int i = proc.indexOf(':');
-                  return i > 0 ? proc.substring(0, i) : proc;
-              }
-
-              @Override
-              public void onPackageLoaded(PackageLoadedParam param) {
-                  String pkg = param.getPackageName();
-                  if (pkg != null && pkg.equals(hostPackage)) {
-                      info("[LIFECYCLE] onPackageLoaded: " + pkg);
+              private synchronized void refresh(SharedPreferences p) {
+                  try {
+                      Set<String> apps = new HashSet<>();
+                      if (p.getBoolean(Constants.KEY_ENABLED, true)) {
+                          String csv = p.getString(Constants.KEY_APPS, "");
+                          if (csv != null) {
+                              for (String item : csv.split(",")) {
+                                  String pkg = item.trim();
+                                  if (!pkg.isEmpty()) apps.add(pkg);
+                              }
+                          }
+                      }
+                      APP_SET = Collections.unmodifiableSet(apps);
+                      info("[CONFIG] loaded " + apps.size() + " rules");
+                  } catch (RuntimeException e) {
+                      error("[CONFIG] keeping previous rules", e);
                   }
               }
 
               @Override
               public void onPackageReady(PackageReadyParam param) {
-                  String pkg = param.getPackageName();
-
-                  // 只处理本进程对应的宿主包；同一进程后续加载的嵌入包一律跳过
-                  if (hostPackage != null && hostPackage.length() > 0 && !hostPackage.equals(pkg)) {
-                      info("[SKIP] onPackageReady pkg=" + pkg + " host=" + hostPackage + " (embedded package)");
-                      return;
-                  }
-
-                  info("[LIFECYCLE] onPackageReady: " + pkg + " (proc=" + myProcess + ")");
-
-                  boolean installed;
-                  synchronized (CONFIG_LOCK) {
-                      installed = configured;
-                  }
-
+                  if (!param.isFirstPackage()) return;
                   try {
-                      SharedPreferences prefs = getRemotePreferences(Constants.PKG);
-                      if (prefs == null) {
-                          warn("[CONFIG] getRemotePreferences returned null");
-                          return;
+                      prefs = getRemotePreferences(Constants.PKG);
+                      try {
+                          prefs.registerOnSharedPreferenceChangeListener(changes);
+                      } catch (RuntimeException e) {
+                          error("[CONFIG] live updates unavailable, restart store after edits", e);
                       }
-
-                      boolean enabled = prefs.getBoolean(Constants.KEY_ENABLED, true);
-                      if (!enabled) {
-                          info("[CONFIG] module disabled");
-                          return;
-                      }
-
-                      // 配置永远刷新，安装只做一次
-                      Set<String> apps = parseApps(prefs.getString(Constants.KEY_APPS, ""));
-                      // 不可变快照 + 整体引用替换：hook 回调要么看到旧名单，要么看到新名单，
-                      // 不会读到半修改的集合
-                      APP_SET = Collections.unmodifiableSet(new TreeSet<>(apps));
-
-                      if (installed) {
-                          info("[CONFIG] refreshed (hooks already installed, " + apps.size() + " apps)");
-                          return;
-                      }
-
-                      info("[CONFIG] protecting " + apps.size() + " apps: " + apps);
-
-                      int fail = new Hooks(this, param.getClassLoader()).go();
-
-                      if (fail == 0) {
-                          synchronized (CONFIG_LOCK) { configured = true; }
-                          info("[DONE] hooks registered for " + pkg);
-                      } else {
-                          warn("[DONE] partial registration, fail=" + fail + " (will retry on next callback)");
-                      }
-                  } catch (Throwable t) {
-                      error("[FATAL] onPackageReady exception", t);
+                      refresh(prefs);
+                      new Hooks(this, param.getClassLoader()).go();
+                  } catch (RuntimeException | LinkageError e) {
+                      error("[INIT] module initialization failed", e);
                   }
-              }
-
-              // TreeSet：名单顺序稳定，日志里的 apps 可以直接逐版对比
-              private static Set<String> parseApps(String s) {
-                  Set<String> out = new TreeSet<>();
-                  if (s != null && !s.isEmpty()) {
-                      for (String x : s.split(",")) {
-                          x = x.trim();
-                          if (!x.isEmpty()) out.add(x);
-                      }
-                  }
-                  return out;
               }
 
               public void info(String msg) {
@@ -500,7 +390,6 @@ jobs:
           cat > app/src/main/java/com/example/updatelocker/Hooks.java << 'C_EOF'
           package com.example.updatelocker;
 
-          import android.annotation.SuppressLint;
           import android.content.pm.ApplicationInfo;
           import android.content.pm.PackageInfo;
           import android.os.Build;
@@ -513,308 +402,165 @@ jobs:
           import java.util.List;
           import java.util.Set;
           import java.util.concurrent.atomic.AtomicBoolean;
-          import java.util.concurrent.atomic.AtomicInteger;
 
           import io.github.libxposed.api.XposedInterface;
 
           public class Hooks {
 
-              private static final boolean DEBUG = false;
-
-              // 进程级幂等状态：key = Member 的 toString（含声明类/方法名/参数类型）
-              private static final Set<String> INSTALLED = new HashSet<>();
-              private static final Object INSTALL_LOCK = new Object();
-
-              private static final AtomicBoolean FIRST_HIT = new AtomicBoolean(false);
-
-              // 命中计数器：每次 hook 触发即 +1，不论是否受保护应用
-              private static final AtomicInteger HIT_LONG = new AtomicInteger();
-              private static final AtomicInteger HIT_PKG_INFO = new AtomicInteger();
-              private static final AtomicInteger HIT_PKG_LIST = new AtomicInteger();
-              private static final AtomicInteger HIT_APP_INFO = new AtomicInteger();
-              private static final AtomicInteger HIT_APP_LIST = new AtomicInteger();
-
+              private static final Set<Method> INSTALLED = new HashSet<>();
+              private static final AtomicBoolean COPY_WARNING = new AtomicBoolean();
+              private static final AtomicBoolean FIELD_WARNING = new AtomicBoolean();
               // 版本哨兵：高 32 位与低 32 位都取非负最大值，
               // 让旧的 int 查询与长版本号查询看到同一个「不可升级」结果
               private static final long LOCKED_LONG_VERSION =
                       ((long) Integer.MAX_VALUE << 32) | Integer.MAX_VALUE;
-              private static final boolean HAS_LONG_VERSION = Build.VERSION.SDK_INT >= 28;
-
-              // ApplicationInfo 的版本字段反射缓存（两个字段都不可用时静默跳过）
-              private static volatile Field AI_VC = null;
-              private static volatile Field AI_LONG_VC = null;
-              private static volatile boolean aiProbed = false;
-
               private final MainModule module;
               private final ClassLoader cl;
-
-              private int nNew = 0;
-              private int nSkip = 0;
-              private int nFail = 0;
 
               public Hooks(MainModule module, ClassLoader cl) {
                   this.module = module;
                   this.cl = cl;
               }
-
-              /** 必须在 INSTALL_LOCK 内调用；返回失败数。 */
-              public int go() {
-                  synchronized (INSTALL_LOCK) {
-                      module.info("[HOOK] begin pid=" + android.os.Process.myPid()
-                              + " apps=" + MainModule.APP_SET.size());
-                      hookGetLongVersionCode();
-                      hookPackageManager();
-                      module.info("[HOOK] summary new=" + nNew + " skip=" + nSkip
-                              + " fail=" + nFail + " total=" + INSTALLED.size());
-                      return nFail;
+              // Required package methods and optional ApplicationInfo paths are reported separately.
+              public void go() {
+                  synchronized (INSTALLED) {
+                      boolean complete = true;
+                      if (Build.VERSION.SDK_INT >= 28) {
+                          complete = installGroup(PackageInfo.class, "getLongVersionCode", chain -> {
+                              Object obj = chain.getThisObject();
+                              if (obj instanceof PackageInfo) {
+                                  String name = ((PackageInfo) obj).packageName;
+                                  if (name != null && MainModule.APP_SET.contains(name)) return LOCKED_LONG_VERSION;
+                              }
+                              return chain.proceed();
+                          });
+                      }
+                      Class<?> pm;
+                      try {
+                          pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
+                      } catch (ClassNotFoundException | LinkageError e) {
+                          module.error("[HOOK] package manager unavailable", e);
+                          return;
+                      }
+                      complete &= installGroup(pm, "getPackageInfo", this::intercept);
+                      complete &= installGroup(pm, "getInstalledPackages", this::intercept);
+                      boolean optional = Fields.VERSION != null || Fields.LONG_VERSION != null;
+                      if (optional) {
+                          optional = installGroup(pm, "getApplicationInfo", this::intercept);
+                          optional &= installGroup(pm, "getInstalledApplications", this::intercept);
+                      }
+                      if (!complete) module.warn("[HOOK] incomplete package coverage");
+                      else module.info("[HOOK] required package methods installed");
+                      if (!optional) module.warn("[HOOK] ApplicationInfo coverage unavailable or incomplete");
                   }
               }
 
-              private void install(Method m, String label, XposedInterface.Hooker hooker) {
-                  String key = m.toString();
-                  if (INSTALLED.contains(key)) {
-                      nSkip++;
-                      return;
-                  }
-                  try {
-                      ((XposedInterface) module).hook(m)
-                              .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                              .intercept(hooker);
-                      INSTALLED.add(key);
-                      nNew++;
-                      module.info("[HOOK] install " + label + " -> NEW");
-                  } catch (Throwable t) {
-                      nFail++;
-                      module.error("[HOOK] install " + label + " -> FAIL", t);
-                  }
-              }
-
-              private void blockOnce(String detail) {
-                  if (DEBUG) module.info("[BLOCK] " + detail);
-                  if (FIRST_HIT.compareAndSet(false, true)) {
-                      module.info("[CONFIRM] update-blocking hit in this process: " + detail);
-                  }
-              }
-
-              private void bump(AtomicInteger c, String name) {
-                  int v = c.incrementAndGet();
-                  if (v == 1 || v == 10 || v == 100 || v == 1000 || v == 10000 || v == 100000) {
-                      module.info("[HITS] " + name + "=" + v);
-                  }
-              }
-
-              private void hookGetLongVersionCode() {
-                  try {
-                      Class<?> pi = Class.forName("android.content.pm.PackageInfo", false, cl);
-                      for (Method m : pi.getDeclaredMethods()) {
-                          if ("getLongVersionCode".equals(m.getName()) && m.getParameterCount() == 0) {
-                              install(m, "getLongVersionCode()", chain -> {
-                                  bump(HIT_LONG, "getLongVersionCode");
-                                  Object thiz = chain.getThisObject();
-                                  if (thiz instanceof PackageInfo) {
-                                      String pn = ((PackageInfo) thiz).packageName;
-                                      if (pn != null && MainModule.APP_SET.contains(pn)) {
-                                          blockOnce("getLongVersionCode(" + pn + ")");
-                                          // 与 PackageInfo 路径共用同一个哨兵，避免两条查询得到不同值
-                                          return LOCKED_LONG_VERSION;
-                                      }
-                                  }
-                                  return chain.proceed();
-                              });
-                              return;
+              private boolean installGroup(Class<?> type, String name, XposedInterface.Hooker callback) {
+                  int found = 0, active = 0;
+                  for (Method method : type.getDeclaredMethods()) {
+                      if (!name.equals(method.getName())) continue;
+                      if (type == PackageInfo.class && method.getParameterCount() != 0) continue;
+                      found++;
+                      if (!INSTALLED.contains(method)) {
+                          try {
+                              module.hook(method)
+                                      .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                      .intercept(callback);
+                              INSTALLED.add(method);
+                          } catch (RuntimeException | LinkageError e) {
+                              module.error("[HOOK] failed " + method, e);
+                              continue;
                           }
                       }
-                      module.warn("[HOOK] getLongVersionCode() not found");
-                  } catch (Throwable t) {
-                      module.error("[HOOK] load PackageInfo fail", t);
+                      active++;
                   }
+                  module.info("[HOOK] " + name + " installed=" + active + "/" + found);
+                  return found > 0 && active == found;
               }
 
-              private void hookPackageManager() {
-                  Class<?> pm;
+              private Object intercept(XposedInterface.Chain chain) throws Throwable {
+                  Object result = chain.proceed();
+                  Set<String> rules = MainModule.APP_SET;
+                  if (rules.isEmpty()) return result;
+                  if (!(result instanceof List)) return replace(result, rules);
+                  List<?> original = (List<?>) result;
+                  List<Object> copy = null;
+                  for (int i = 0; i < original.size(); i++) {
+                      Object item = original.get(i);
+                      Object replacement = replace(item, rules);
+                      if (replacement == item) continue;
+                      if (copy == null) copy = new ArrayList<>(original);
+                      copy.set(i, replacement);
+                  }
+                  return copy == null ? result : copy;
+              }
+
+              private Object replace(Object item, Set<String> rules) {
+                  if (item instanceof ApplicationInfo) {
+                      ApplicationInfo ai = (ApplicationInfo) item;
+                      return rules.contains(ai.packageName) ? copyApp(ai) : ai;
+                  }
+                  if (!(item instanceof PackageInfo)) return item;
+                  PackageInfo pi = (PackageInfo) item;
+                  if (!rules.contains(pi.packageName)) return pi;
+                  // Overloads can delegate to each other. Avoid copying an already masked result.
+                  if (pi.versionCode == Integer.MAX_VALUE) return pi;
+                  Parcel parcel = Parcel.obtain();
                   try {
-                      pm = Class.forName("android.app.ApplicationPackageManager", false, cl);
-                  } catch (Throwable t) {
-                      module.error("[HOOK] load ApplicationPackageManager fail", t);
-                      return;
-                  }
-
-                  for (Method m : pm.getDeclaredMethods()) {
-                      String n = m.getName();
-                      String label = n + "/" + m.getParameterCount();
-
-                      if ("getPackageInfo".equals(n)) {
-                          install(m, label, chain -> {
-                              bump(HIT_PKG_INFO, "getPackageInfo");
-                              Object r = chain.proceed();
-                              if (r instanceof PackageInfo) {
-                                  PackageInfo pi = (PackageInfo) r;
-                                  if (pi.packageName != null && MainModule.APP_SET.contains(pi.packageName)) {
-                                      // 返回副本，不把伪装后的版本写回宿主/框架缓存的对象
-                                      PackageInfo locked = lockedCopy(pi);
-                                      if (locked == null) {
-                                          applyLockedVersion(pi);
-                                          locked = pi;
-                                      }
-                                      blockOnce("getPackageInfo(" + pi.packageName + ")");
-                                      return locked;
-                                  }
-                              }
-                              return r;
-                          });
-                      } else if ("getInstalledPackages".equals(n)) {
-                          install(m, label, chain -> {
-                              bump(HIT_PKG_LIST, "getInstalledPackages");
-                              Object r = chain.proceed();
-                              if (r instanceof List) {
-                                  List<?> original = (List<?>) r;
-                                  List<Object> copy = null;
-                                  int cnt = 0;
-                                  for (int i = 0; i < original.size(); i++) {
-                                      Object o = original.get(i);
-                                      if (!(o instanceof PackageInfo)) continue;
-                                      PackageInfo pi = (PackageInfo) o;
-                                      if (pi.packageName == null || !MainModule.APP_SET.contains(pi.packageName)) continue;
-                                      PackageInfo locked = lockedCopy(pi);
-                                      if (locked == null) {
-                                          applyLockedVersion(pi);
-                                      } else {
-                                          // 只在真的发生替换时才复制列表
-                                          if (copy == null) copy = new ArrayList<>(original);
-                                          copy.set(i, locked);
-                                      }
-                                      cnt++;
-                                  }
-                                  if (cnt > 0) blockOnce("getInstalledPackages() faked " + cnt + " apps");
-                                  return copy == null ? r : copy;
-                              }
-                              return r;
-                          });
-                      } else if ("getApplicationInfo".equals(n)) {
-                          install(m, label, chain -> {
-                              bump(HIT_APP_INFO, "getApplicationInfo");
-                              Object r = chain.proceed();
-                              if (r instanceof ApplicationInfo) {
-                                  ApplicationInfo ai = (ApplicationInfo) r;
-                                  if (ai.packageName != null && MainModule.APP_SET.contains(ai.packageName)) {
-                                      ApplicationInfo locked = lockedCopyApp(ai);
-                                      if (locked == null) {
-                                          setMaxApp(ai);
-                                          locked = ai;
-                                      }
-                                      blockOnce("getApplicationInfo(" + ai.packageName + ")");
-                                      return locked;
-                                  }
-                              }
-                              return r;
-                          });
-                      } else if ("getInstalledApplications".equals(n)) {
-                          install(m, label, chain -> {
-                              bump(HIT_APP_LIST, "getInstalledApplications");
-                              Object r = chain.proceed();
-                              if (r instanceof List) {
-                                  List<?> original = (List<?>) r;
-                                  List<Object> copy = null;
-                                  String first = null;
-                                  for (int i = 0; i < original.size(); i++) {
-                                      Object o = original.get(i);
-                                      if (!(o instanceof ApplicationInfo)) continue;
-                                      ApplicationInfo ai = (ApplicationInfo) o;
-                                      if (ai.packageName == null || !MainModule.APP_SET.contains(ai.packageName)) continue;
-                                      ApplicationInfo locked = lockedCopyApp(ai);
-                                      if (locked == null) {
-                                          setMaxApp(ai);
-                                      } else {
-                                          if (copy == null) copy = new ArrayList<>(original);
-                                          copy.set(i, locked);
-                                      }
-                                      if (first == null) first = ai.packageName;
-                                  }
-                                  if (first != null) blockOnce("getInstalledApplications(" + first + ")");
-                                  return copy == null ? r : copy;
-                              }
-                              return r;
-                          });
-                      }
+                      pi.writeToParcel(parcel, 0);
+                      parcel.setDataPosition(0);
+                      PackageInfo copy = PackageInfo.CREATOR.createFromParcel(parcel);
+                      applyLockedVersion(copy);
+                      if (copy.applicationInfo != null) updateFields(copy.applicationInfo);
+                      return copy;
+                  } catch (RuntimeException | LinkageError e) {
+                      if (COPY_WARNING.compareAndSet(false, true)) module.error("[HOOK] package copy failed", e);
+                      return pi;
+                  } finally {
+                      parcel.recycle();
                   }
               }
-
               // API 28 起用公开的 setLongVersionCode 一次写全 versionCode 与 versionCodeMajor，
               // 不再反射私有字段；低版本只能写整数字段。
-              @SuppressLint("NewApi")
               private static void applyLockedVersion(PackageInfo pi) {
-                  if (HAS_LONG_VERSION) {
+                  if (Build.VERSION.SDK_INT >= 28) {
                       pi.setLongVersionCode(LOCKED_LONG_VERSION);
                   } else {
                       pi.versionCode = Integer.MAX_VALUE;
                   }
               }
+              private static final class Fields {
+                  static final Field VERSION = find("versionCode");
+                  static final Field LONG_VERSION = find("longVersionCode");
+                  static final Field[] BOTH = { VERSION, LONG_VERSION };
 
-              // PackageInfo 经 Parcel 往返复制：宿主拿到的仍是原始值，我们只交出副本。
-              // Parcel 失败时返回 null，由调用方退回原地改写，保证锁定不失效。
-              private static PackageInfo lockedCopy(PackageInfo original) {
-                  Parcel parcel = Parcel.obtain();
-                  try {
-                      original.writeToParcel(parcel, 0);
-                      parcel.setDataPosition(0);
-                      PackageInfo copy = PackageInfo.CREATOR.createFromParcel(parcel);
-                      applyLockedVersion(copy);
-                      return copy;
-                  } catch (Throwable ignored) {
-                      return null;
-                  } finally {
-                      parcel.recycle();
+                  private static Field find(String name) {
+                      try {
+                          return ApplicationInfo.class.getField(name);
+                      } catch (NoSuchFieldException | SecurityException ignored) {
+                          return null;
+                      }
                   }
               }
 
-              private static ApplicationInfo lockedCopyApp(ApplicationInfo original) {
-                  probeAppFields();
-                  Field vc = AI_VC;
-                  Field longVc = AI_LONG_VC;
-                  if (vc == null && longVc == null) return null;
-                  try {
-                      ApplicationInfo copy = new ApplicationInfo(original);
-                      if (vc != null) vc.setInt(copy, Integer.MAX_VALUE);
-                      if (longVc != null) longVc.setLong(copy, LOCKED_LONG_VERSION);
-                      return copy;
-                  } catch (Throwable ignored) {
-                      return null;
-                  }
+              private ApplicationInfo copyApp(ApplicationInfo original) {
+                  ApplicationInfo copy = new ApplicationInfo(original);
+                  return updateFields(copy) ? copy : original;
               }
 
-              private static void probeAppFields() {
-                  if (aiProbed) return;
-                  synchronized (Hooks.class) {
-                      if (aiProbed) return;
+              private boolean updateFields(ApplicationInfo copy) {
+                  boolean changed = false;
+                  for (Field field : Fields.BOTH) {
+                      if (field == null) continue;
                       try {
-                          AI_VC = ApplicationInfo.class.getField("versionCode");
-                      } catch (Throwable ignored) {
-                      }
-                      try {
-                          AI_LONG_VC = ApplicationInfo.class.getField("longVersionCode");
-                      } catch (Throwable ignored) {
-                      }
-                      aiProbed = true;
-                  }
-              }
-
-              // 副本复制不可用时的兼容路径：直接改新拿到的对象。
-              private static void setMaxApp(ApplicationInfo ai) {
-                  probeAppFields();
-                  Field a = AI_VC;
-                  if (a != null) {
-                      try {
-                          a.setInt(ai, Integer.MAX_VALUE);
-                      } catch (Throwable ignored) {
+                          if (field == Fields.VERSION) field.setInt(copy, Integer.MAX_VALUE);
+                          else field.setLong(copy, LOCKED_LONG_VERSION);
+                          changed = true;
+                      } catch (IllegalAccessException | RuntimeException e) {
+                          if (FIELD_WARNING.compareAndSet(false, true)) module.error("[HOOK] version field unavailable", e);
                       }
                   }
-                  Field b = AI_LONG_VC;
-                  if (b != null) {
-                      try {
-                          b.setLong(ai, LOCKED_LONG_VERSION);
-                      } catch (Throwable ignored) {
-                      }
-                  }
+                  return changed;
               }
           }
           C_EOF
@@ -886,7 +632,7 @@ jobs:
                                   if (!s.trim().isEmpty()) count++;
                               }
                           }
-                          message = "Framework connected\nLocking " + count + " apps";
+                          message = "Framework connected\nSaved rules: " + count + " (store status unknown)";
                       } catch (RuntimeException error) {
                           Log.w(Constants.TAG, "Could not read saved rules", error);
                           message = "Could not read saved settings.";
@@ -953,6 +699,8 @@ jobs:
               private ArrayAdapter<AppItem> adapter;
               private boolean configLoaded;
               private boolean appsLoaded;
+              private boolean appsFailed;
+              private boolean configFailed;
               private boolean loadingConfig;
               private boolean saving;
 
@@ -1010,7 +758,15 @@ jobs:
                       public void afterTextChanged(Editable s) {}
                   });
 
-                  done.setOnClickListener(v -> save());
+                  done.setOnClickListener(v -> {
+                      if (appsFailed || configFailed) {
+                          if (appsFailed) loadInstalledApps();
+                          if (configFailed) loadConfigIfNeeded();
+                          render();
+                      } else {
+                          save();
+                      }
+                  });
                   render();
                   loadInstalledApps();
                   if (!restored) loadConfigIfNeeded();
@@ -1048,6 +804,7 @@ jobs:
 
               // 读应用列表可能耗时几百毫秒，不能在 onCreate 里同步做
               private void loadInstalledApps() {
+                  appsFailed = false;
                   final PackageManager pm = getPackageManager();
                   App.bgExecutor.execute(() -> {
                       List<AppItem> items = new ArrayList<>();
@@ -1055,14 +812,19 @@ jobs:
                           for (PackageInfo info : pm.getInstalledPackages(0)) {
                               if (info.packageName == null) continue;
                               ApplicationInfo ai = info.applicationInfo;
-                              String label = ai == null ? info.packageName : ai.loadLabel(pm).toString();
+                              String label = info.packageName;
+                              try {
+                                  if (ai != null) label = ai.loadLabel(pm).toString();
+                              } catch (RuntimeException ignored) {
+                                  // A disappearing package should not break the entire list.
+                              }
                               items.add(new AppItem(label, info.packageName));
                           }
                       } catch (RuntimeException error) {
                           Log.w(Constants.TAG, "Could not list installed apps", error);
                           runOnUiThread(() -> {
                               if (isActive()) {
-                                  Toast.makeText(this, "Could not load installed apps", Toast.LENGTH_LONG).show();
+                                  appsFailed = true;
                                   render();
                               }
                           });
@@ -1085,6 +847,7 @@ jobs:
                       render();
                       return;
                   }
+                  configFailed = false;
                   loadingConfig = true;
                   render();
                   App.bgExecutor.execute(() -> {
@@ -1108,12 +871,12 @@ jobs:
                       runOnUiThread(() -> {
                           if (!isActive()) return;
                           loadingConfig = false;
-                          if (result == null) {
-                              Toast.makeText(this, "Could not read saved settings", Toast.LENGTH_LONG).show();
-                          } else if (App.service() != service) {
+                          if (App.service() != service) {
                               // 换了一个框架连接，重新读
                               loadConfigIfNeeded();
                               return;
+                          } else if (result == null) {
+                              configFailed = true;
                           } else {
                               selected.addAll(result.packages);
                               configLoaded = true;
@@ -1183,6 +946,12 @@ jobs:
               }
 
               private void render() {
+                  if (appsFailed || configFailed) {
+                      done.setEnabled(appsFailed || App.service() != null);
+                      done.setText("Retry");
+                      editStatus.setText(appsFailed ? "Could not list apps" : "Could not read rules");
+                      return;
+                  }
                   boolean editable = canEdit();
                   done.setEnabled(editable);
                   done.setText("Done (" + selected.size() + ")");
@@ -1208,19 +977,56 @@ jobs:
           }
           C_EOF
 
-      - name: Build APK (release)
-        run: ./gradlew assembleRelease --no-daemon
+      - name: Build unsigned release
+        run: gradle :app:assembleRelease --no-daemon
 
-      - name: Verify META-INF entries
+      - name: Verify module metadata
+        shell: bash
         run: |
-          APK=$(ls app/build/outputs/apk/release/*.apk)
-          echo "APK: $APK"
-          unzip -l "$APK" | grep -E "META-INF/xposed" | head -10
-          unzip -p "$APK" META-INF/xposed/java_init.list || echo "!! java_init.list MISSING"
-          unzip -p "$APK" META-INF/xposed/module.prop || echo "!! module.prop MISSING"
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -tq "$apk"
+          for entry in java_init.list module.prop scope.list; do
+            path="META-INF/xposed/$entry"
+            test -s "app/src/main/resources/$path"
+            unzip -p "$apk" "$path" | cmp - "app/src/main/resources/$path"
+          done
+          grep -Fxq 'com.example.updatelocker.MainModule' app/src/main/resources/META-INF/xposed/java_init.list
 
-      - name: Upload APK
+      # Only manual builds may access the original signing key. Never regenerate it.
+      - name: Sign and verify against the certificate from build 22
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASS }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${KEYSTORE_PASS:?Missing KEYSTORE_PASS}"
+          export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/updatelocker.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset KEYSTORE_BASE64
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -x "$signer"
+          "$signer" sign --ks "$key" --ks-key-alias "${KEYSTORE_ALIAS:-updatelocker}" \
+            --ks-pass env:KEYSTORE_PASS --key-pass env:KEY_PASS --out app-release.apk \
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          "$signer" verify --verbose --print-certs app-release.apk > "$RUNNER_TEMP/certs.txt"
+          expected=e279315a0735c78b460b918f7ed055ba92e84a2ff46fb603b91ee4dc7f7955d5
+          grep -Fxi "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/certs.txt" || {
+            echo "::error::Signing certificate differs from build 22"
+            exit 1
+          }
+
+      - name: Upload signed APK
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: UpdateLocker-API102-v${{ github.run_number }}
-          path: app/build/outputs/apk/release/*.apk
+          path: app-release.apk
+          if-no-files-found: error
