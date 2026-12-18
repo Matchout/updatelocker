@@ -20,6 +20,8 @@ jobs:
           image='system-images;android-34;google_apis;x86_64'
           "$sdk/sdkmanager" "emulator" "platform-tools" "$image" >/dev/null
           echo no | "$sdk/avdmanager" create avd -f -n upgrade -k "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           adb start-server
           nohup "$ANDROID_HOME/emulator/emulator" -avd upgrade -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 < /dev/null &
           for i in {1..100}; do
