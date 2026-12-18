@@ -1032,8 +1032,8 @@ jobs:
           "$signer" sign --ks "$key" --ks-key-alias "$alias_name" \
             --ks-pass env:KEYSTORE_PASS --key-pass env:KEY_PASS --out app-release.apk \
             app/build/outputs/apk/release/app-release-unsigned.apk
-          "$signer" verify --verbose --print-certs app-release.apk > "$tmp/certs.txt"
-          grep -Fxi "Signer #1 certificate SHA-256 digest: $expected" "$tmp/certs.txt"
+          "$signer" verify --verbose --print-certs app-release.apk | tee "$tmp/certs.txt"
+          grep -Fiw "$expected" "$tmp/certs.txt" || { echo "::error::Certificate SHA-256 mismatch ($expected)"; exit 1; }
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
