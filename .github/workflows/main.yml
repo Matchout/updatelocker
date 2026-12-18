@@ -993,15 +993,15 @@ jobs:
           done
           grep -Fxq 'com.example.updatelocker.MainModule' app/src/main/resources/META-INF/xposed/java_init.list
 
-      # Push builds always use a disposable key. Manual builds can opt into a stable key.
+      # Only manual builds may read signing secrets or publish an APK.
       - name: Sign and verify APK
-        id: signing
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_BASE64 || '' }}
-          KEYSTORE_PASS: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_PASS || '' }}
-          KEYSTORE_ALIAS: ${{ github.event_name == 'workflow_dispatch' && secrets.KEYSTORE_ALIAS || '' }}
-          KEY_PASS: ${{ github.event_name == 'workflow_dispatch' && secrets.KEY_PASS || '' }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASS }}
         run: |
           set -euo pipefail
           umask 077
@@ -1009,22 +1009,10 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           key="$tmp/signing.jks"
           alias_name=${KEYSTORE_ALIAS:-updatelocker}
-          if [[ -z "$KEYSTORE_BASE64$KEYSTORE_PASS$KEYSTORE_ALIAS$KEY_PASS" ]]; then
-            echo "mode=temporary" >> "$GITHUB_OUTPUT"
-            echo "::notice::Temporary signing key. Uninstall the previous build before installing this APK."
-            KEYSTORE_PASS=$(openssl rand -hex 32)
-            export KEYSTORE_PASS
-            export KEY_PASS="$KEYSTORE_PASS"
-            keytool -genkeypair -keystore "$key" -alias "$alias_name" \
-              -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=UpdateLocker Temporary" \
-              -storepass:env KEYSTORE_PASS -keypass:env KEY_PASS
-          else
-            : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${KEYSTORE_PASS:?Missing KEYSTORE_PASS}"
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
-            unset KEYSTORE_BASE64
-            export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
-            echo "mode=fixed" >> "$GITHUB_OUTPUT"
-          fi
+          : "${KEYSTORE_BASE64:?Set KEYSTORE_BASE64 in Actions secrets}" "${KEYSTORE_PASS:?Set KEYSTORE_PASS in Actions secrets}"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset KEYSTORE_BASE64
+          export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
           expected=$(keytool -exportcert -keystore "$key" -alias "$alias_name" \
             -storepass:env KEYSTORE_PASS | sha256sum | cut -d' ' -f1)
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
@@ -1036,8 +1024,9 @@ jobs:
           grep -Fiw "$expected" "$tmp/certs.txt" || { echo "::error::Certificate SHA-256 mismatch ($expected)"; exit 1; }
 
       - name: Upload signed APK
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: UpdateLocker-API102-v${{ github.run_number }}-${{ steps.signing.outputs.mode }}
+          name: UpdateLocker-API102-v${{ github.run_number }}-fixed
           path: app-release.apk
           if-no-files-found: error
