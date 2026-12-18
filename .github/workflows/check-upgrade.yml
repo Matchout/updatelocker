@@ -5,20 +5,66 @@ on:
     paths: ['.github/workflows/check-upgrade.yml']
 permissions: {}
 jobs:
-  dispatch:
-    if: github.repository == 'Matchout/updatelocker' && github.run_attempt == 1
+  install:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      actions: write
-      contents: read
+      actions: read
     steps:
-      - name: Request two builds of main
+      - name: Boot Android 14
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chown "$USER" /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-34;google_apis;x86_64'
+          "$sdk/sdkmanager" "emulator" "platform-tools" "$image" >/dev/null
+          echo no | "$sdk/avdmanager" create avd -f -n upgrade -k "$image"
+          adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd upgrade -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 < /dev/null &
+          for i in {1..100}; do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              adb shell getprop ro.build.version.release
+              exit 0
+            fi
+            sleep 3
+          done
+          tail -60 "$RUNNER_TEMP/emulator.log"
+          exit 1
+      - name: Download the two signed APKs from main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api repos/Matchout/updatelocker/commits/main --jq .sha)" = '0852b1e0f938af7a2e006f364ed28959bd8dbf44'
-          for build in 1 2; do
-            gh api -X POST repos/Matchout/updatelocker/actions/workflows/main.yml/dispatches -f ref=main
-            echo "Requested build $build"
+          for id in 50328083788 50328087797; do
+            for i in {1..60}; do
+              state=$(gh api "repos/Matchout/updatelocker/actions/runs/$id" --jq '.conclusion // "pending"')
+              [[ "$state" == pending ]] || break
+              sleep 5
+            done
+            test "$state" = success
+            gh run download "$id" -R Matchout/updatelocker -p '*-fixed' --dir "$id"
+            cp "$(find "$id" -name app-release.apk -print -quit)" "$id.apk"
           done
+      - name: Install first version then update without uninstall
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=com.example.updatelocker
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          for id in 50328083788 50328087797; do
+            sha256sum "$id.apk"
+            "$signer" verify --verbose --print-certs "$id.apk"
+          done
+          adb install 50328083788.apk
+          adb shell dumpsys package "$pkg" > first.txt
+          sleep 3
+          adb install -r 50328087797.apk
+          adb shell dumpsys package "$pkg" > second.txt
+          for f in first.txt second.txt; do
+            grep -E 'versionCode=|firstInstallTime=|lastUpdateTime=|versionName=|appId=' "$f"
+          done
+          grep -q 'versionCode=28 ' first.txt
+          grep -q 'versionCode=29 ' second.txt
+          grep -q 'firstInstallTime=' first.txt
+          diff <(grep firstInstallTime= first.txt) <(grep firstInstallTime= second.txt)
