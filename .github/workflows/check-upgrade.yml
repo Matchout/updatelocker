@@ -1,0 +1,21 @@
+name: Verify UpdateLocker upgrade
+on:
+  push:
+    branches: ['verify/upgrade-0852b1e-50327052325']
+    paths: ['.github/workflows/check-upgrade.yml']
+permissions: {}
+jobs:
+  dispatch:
+    if: github.repository == 'Matchout/updatelocker' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Request one build for upgrade verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/Matchout/updatelocker/commits/main --jq .sha)" = '254954bbd7aa440858e2bbd2b33497c7ba6d5e1c'
+          gh api -X POST repos/Matchout/updatelocker/actions/workflows/main.yml/dispatches -f ref=main
