@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UpdateLocker</string>
+    <string name="module_description">Block auto-updates by faking versionCode</string>
+    <string name="title">UpdateLocker (API102)</string>
+    <string name="connecting">Connecting...</string>
+    <string name="select_apps">Select Apps to Lock</string>
+    <string name="search_hint">Search apps...</string>
+    <string name="loading">Loading...</string>
+    <string name="done">Done</string>
+    <string name="retry">Retry</string>
+    <string name="list_error">Could not list apps</string>
+    <string name="rules_error">Could not read rules</string>
+    <string name="saving">Saving...</string>
+    <string name="disconnected">Framework not connected</string>
+    <string name="restart_hint">After saving, restart the store if it still uses the old rules.</string>
+    <string name="waiting">Framework not connected yet. Wait...</string>
+    <string name="reading">Reading saved rules...</string>
+    <string name="read_error">Could not read saved settings.</string>
+    <string name="save_error">Settings were not confirmed. Try again.</string>
+    <string name="saved">Saved %1$d apps</string>
+    <string name="done_count">Done (%1$d)</string>
+    <string name="status">Framework connected\nSaved rules: %1$d (store status unknown)</string>
+</resources>

@@ -1,0 +1,5 @@
+name=UpdateLocker
+author=API102 fork
+description=Block auto-updates by faking versionCode
+minApiVersion=102
+targetApiVersion=102
