@@ -1,0 +1,8 @@
+<resources>
+    <color name="primary">@android:color/system_accent1_600</color>
+    <color name="on_primary">@android:color/system_accent1_0</color>
+    <color name="panel">@android:color/system_accent1_100</color>
+    <color name="surface">@android:color/system_neutral1_10</color>
+    <color name="ink">@android:color/system_neutral1_900</color>
+    <color name="muted">@android:color/system_neutral2_700</color>
+</resources>

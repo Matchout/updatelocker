@@ -1,0 +1,11 @@
+<resources>
+    
+    <color name="surface">#1B1B23</color>
+    <color name="ink">#F3F2FC</color>
+    <color name="muted">#C5C5D2</color>
+    <color name="primary">#B9C3FF</color>
+    <color name="on_primary">#17255D</color>
+    <color name="panel">#323346</color>
+    <color name="success">#71DB9C</color>
+    <bool name="light_bars">false</bool>
+</resources>

@@ -13,7 +13,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckedTextView;
+import android.widget.CheckBox;
+import android.widget.RadioGroup;
 import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -33,6 +34,8 @@ public class AppsActivity extends Activity {
     private static final String DRAFT_LOADED = "draft_loaded";
 
     private ListView listView;
+    private RadioGroup filters;
+    private AppIcons icons;
     private Button done;
     private EditText search;
     private TextView editStatus;
@@ -75,16 +78,25 @@ public class AppsActivity extends Activity {
         // 旋转/重建时优先恢复草稿，并记为已加载，避免被磁盘上的旧值覆盖
         boolean restored = restoreDraft(state);
 
-        adapter = new ArrayAdapter<AppItem>(this,
-                android.R.layout.simple_list_item_multiple_choice, filtered) {
+        icons = new AppIcons(this);
+        filters = findViewById(R.id.filters);
+        findViewById(R.id.back).setOnClickListener(v -> finish());
+        findViewById(R.id.clear).setOnClickListener(v -> search.setText(""));
+        adapter = new ArrayAdapter<AppItem>(this, R.layout.app_row, filtered) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
-                CheckedTextView row = (CheckedTextView) super.getView(position, convertView, parent);
-                row.setChecked(selected.contains(filtered.get(position).pkg));
+                View row = convertView == null
+                        ? getLayoutInflater().inflate(R.layout.app_row, parent, false) : convertView;
+                AppItem item = getItem(position);
+                ((TextView) row.findViewById(R.id.label)).setText(item.label);
+                ((TextView) row.findViewById(R.id.pkg)).setText(item.pkg);
+                ((CheckBox) row.findViewById(R.id.check)).setChecked(selected.contains(item.pkg));
+                icons.bind(row.findViewById(R.id.icon), item.pkg);
                 return row;
             }
         };
         listView.setAdapter(adapter);
+        filters.setOnCheckedChangeListener((group, id) -> filter());
         // 勾选状态完全由 adapter 根据 selected 决定；开启 MULTIPLE 会让 ListView
         // 自己也维护一份状态，两者叠加会出现点了反而抵消的现象
         listView.setChoiceMode(ListView.CHOICE_MODE_NONE);
@@ -93,8 +105,13 @@ public class AppsActivity extends Activity {
             if (!canEdit()) return;
             String pkg = filtered.get(pos).pkg;
             if (!selected.remove(pkg)) selected.add(pkg);
-            adapter.notifyDataSetChanged();
-            render();
+            if (filters.getCheckedRadioButtonId() == R.id.all) {
+                // Keep the tapped row under the finger until the next search.
+                adapter.notifyDataSetChanged();
+                render();
+            } else {
+                filter();
+            }
         });
 
         search.addTextChangedListener(new TextWatcher() {
@@ -137,6 +154,12 @@ public class AppsActivity extends Activity {
             state.putStringArrayList(DRAFT_APPS, new ArrayList<>(selected));
             state.putBoolean(DRAFT_LOADED, true);
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        icons.close();
+        super.onDestroy();
     }
 
     private boolean restoreDraft(Bundle state) {
@@ -264,7 +287,10 @@ public class AppsActivity extends Activity {
     private void filter() {
         String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
         filtered.clear();
+        int mode = filters.getCheckedRadioButtonId();
         for (AppItem item : all) {
+            if (mode == R.id.chosen && !selected.contains(item.pkg)) continue;
+            if (mode == R.id.other && selected.contains(item.pkg)) continue;
             if (item.searchText.contains(q)) filtered.add(item);
         }
         filtered.sort((a, b) -> {
@@ -279,6 +305,13 @@ public class AppsActivity extends Activity {
     }
 
     private void render() {
+        boolean ready = appsLoaded && configLoaded;
+        boolean busy = !ready && !appsFailed && !configFailed && App.service() != null;
+        findViewById(R.id.progress).setVisibility(busy ? View.VISIBLE : View.GONE);
+        findViewById(R.id.empty).setVisibility(ready && filtered.isEmpty() ? View.VISIBLE : View.GONE);
+        findViewById(R.id.clear).setVisibility(search.length() == 0 ? View.GONE : View.VISIBLE);
+        listView.setVisibility(ready ? View.VISIBLE : View.INVISIBLE);
+        search.setEnabled(ready && !saving);
         if (appsFailed || configFailed) {
             done.setEnabled(appsFailed || App.service() != null);
             done.setText(getString(R.string.retry));
@@ -287,8 +320,7 @@ public class AppsActivity extends Activity {
         }
         boolean editable = canEdit();
         done.setEnabled(editable);
-        done.setText(getString(R.string.done_count, selected.size()));
-        search.setEnabled(appsLoaded && !saving);
+        done.setText(saving ? getString(R.string.saving) : getString(R.string.done_count, selected.size()));
         if (saving) {
             editStatus.setText(getString(R.string.saving));
         } else if (App.service() == null) {

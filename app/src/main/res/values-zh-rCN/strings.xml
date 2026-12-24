@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">UpdateLocker</string>
+    <string name="module_description">在作用域内的应用商店中屏蔽指定应用的更新</string>
+    <string name="select_apps">选择应用</string>
+    <string name="manage">管理应用   →</string>
+    <string name="search_hint">搜索应用或包名</string>
+    <string name="loading">加载中…</string>
+    <string name="retry">重试</string>
+    <string name="list_error">无法加载应用列表</string>
+    <string name="rules_error">无法读取规则</string>
+    <string name="saving">正在保存…</string>
+    <string name="disconnected">框架未连接</string>
+    <string name="restart_hint">若旧规则仍生效，请重启应用商店。</string>
+    <string name="waiting">等待框架连接…</string>
+    <string name="reading">正在读取规则…</string>
+    <string name="read_error">读取规则失败</string>
+    <string name="save_error">未确认保存成功，请重试。</string>
+    <string name="saved">已保存 %1$d 条规则</string>
+    <string name="done_count">保存（%1$d）</string>
+    <string name="status">框架已连接</string>
+    <string name="rules">已保存规则</string>
+    <string name="steps">使用说明</string>
+    <string name="one">在 LSPosed 作用域中勾选应用商店。</string>
+    <string name="two">选择要屏蔽更新的应用并保存。</string>
+    <string name="three">在商店中确认效果，必要时重启商店。</string>
+    <string name="back">返回</string>
+    <string name="clear">清空搜索</string>
+    <string name="all">全部</string>
+    <string name="chosen">已选择</string>
+    <string name="other">未选择</string>
+    <string name="empty">没有符合条件的应用</string>
+    <string name="api_label">LSPosed API 102</string>
+</resources>
