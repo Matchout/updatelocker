@@ -1,0 +1,20 @@
+name: Request UpdateLocker UI build
+on:
+  push:
+    branches: [build/ui-96b7adf2]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'Matchout/updatelocker' && github.actor == 'Matchout' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Start the existing release workflow once for the approved UI revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "96b7adf2aaf3156031ddf89262061b812c6698b8"
+          gh workflow run main.yml --repo "$GITHUB_REPOSITORY" --ref main
