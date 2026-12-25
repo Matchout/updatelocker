@@ -96,6 +96,7 @@ public class AppsActivity extends Activity {
             }
         };
         listView.setAdapter(adapter);
+        listView.setRecyclerListener(row -> icons.recycle(row.findViewById(R.id.icon)));
         filters.setOnCheckedChangeListener((group, id) -> filter());
         // 勾选状态完全由 adapter 根据 selected 决定；开启 MULTIPLE 会让 ListView
         // 自己也维护一份状态，两者叠加会出现点了反而抵消的现象

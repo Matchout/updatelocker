@@ -5,7 +5,6 @@ import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Parcel;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -22,8 +21,10 @@ public class Hooks {
     private static final AtomicBoolean FIELD_WARNING = new AtomicBoolean();
     // 版本哨兵：高 32 位与低 32 位都取非负最大值，
     // 让旧的 int 查询与长版本号查询看到同一个「不可升级」结果
-    private static final long LOCKED_LONG_VERSION =
-            ((long) Integer.MAX_VALUE << 32) | Integer.MAX_VALUE;
+    private static final long LOCKED_LONG_VERSION = VersionFields.LOCKED;
+    private static final Long BOXED_VERSION = LOCKED_LONG_VERSION;
+    private static final VersionFields FIELDS = new VersionFields(ApplicationInfo.class);
+    private final java.util.function.Consumer<Exception> fieldWarning = this::warnField;
     private final MainModule module;
     private final ClassLoader cl;
 
@@ -35,15 +36,24 @@ public class Hooks {
     public void go() {
         synchronized (INSTALLED) {
             boolean complete = true;
+            StringBuilder summary = new StringBuilder("[HOOK] installed");
             if (Build.VERSION.SDK_INT >= 28) {
-                complete = installGroup(PackageInfo.class, "getLongVersionCode", chain -> {
+                int found = 0, active = 0;
+                XposedInterface.Hooker version = chain -> {
                     Object obj = chain.getThisObject();
                     if (obj instanceof PackageInfo) {
                         String name = ((PackageInfo) obj).packageName;
-                        if (name != null && MainModule.APP_SET.contains(name)) return LOCKED_LONG_VERSION;
+                        if (name != null && MainModule.APP_SET.contains(name)) return BOXED_VERSION;
                     }
                     return chain.proceed();
-                });
+                };
+                for (Method method : PackageInfo.class.getDeclaredMethods()) {
+                    if (!method.getName().equals("getLongVersionCode") || method.getParameterCount() != 0) continue;
+                    found++;
+                    if (install(method, version)) active++;
+                }
+                summary.append(" longVersion=").append(active).append('/').append(found);
+                complete = found > 0 && found == active;
             }
             Class<?> pm;
             try {
@@ -52,40 +62,49 @@ public class Hooks {
                 module.error("[HOOK] package manager unavailable", e);
                 return;
             }
-            complete &= installGroup(pm, "getPackageInfo", this::intercept);
-            complete &= installGroup(pm, "getInstalledPackages", this::intercept);
-            boolean optional = Fields.VERSION != null || Fields.LONG_VERSION != null;
-            if (optional) {
-                optional = installGroup(pm, "getApplicationInfo", this::intercept);
-                optional &= installGroup(pm, "getInstalledApplications", this::intercept);
+            boolean apps = FIELDS.available();
+            int[] found = new int[4], active = new int[4];
+            XposedInterface.Hooker callback = this::intercept;
+            // Keep every overload, including vendor-specific signatures.
+            for (Method method : pm.getDeclaredMethods()) {
+                int group;
+                switch (method.getName()) {
+                    case "getPackageInfo": group = 0; break;
+                    case "getInstalledPackages": group = 1; break;
+                    case "getApplicationInfo": group = 2; break;
+                    case "getInstalledApplications": group = 3; break;
+                    default: continue;
+                }
+                if (group >= 2 && !apps) continue;
+                found[group]++;
+                if (install(method, callback)) active[group]++;
             }
+            summary.append(" (package, packages, app, apps):");
+            for (int i = 0; i < found.length; i++) {
+                summary.append(' ').append(active[i]).append('/').append(found[i]);
+                if (found[i] == 0 || active[i] != found[i]) {
+                    if (i < 2) complete = false;
+                    else apps = false;
+                }
+            }
+            module.info(summary.toString());
             if (!complete) module.warn("[HOOK] incomplete package coverage");
-            else module.info("[HOOK] required package methods installed");
-            if (!optional) module.warn("[HOOK] ApplicationInfo coverage unavailable or incomplete");
+            if (!apps) module.warn("[HOOK] ApplicationInfo coverage unavailable or incomplete");
         }
     }
 
-    private boolean installGroup(Class<?> type, String name, XposedInterface.Hooker callback) {
-        int found = 0, active = 0;
-        for (Method method : type.getDeclaredMethods()) {
-            if (!name.equals(method.getName())) continue;
-            if (type == PackageInfo.class && method.getParameterCount() != 0) continue;
-            found++;
-            if (!INSTALLED.contains(method)) {
-                try {
-                    module.hook(method)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(callback);
-                    INSTALLED.add(method);
-                } catch (RuntimeException | LinkageError e) {
-                    module.error("[HOOK] failed " + method, e);
-                    continue;
-                }
-            }
-            active++;
+    private boolean install(Method method, XposedInterface.Hooker callback) {
+        if (INSTALLED.contains(method)) return true;
+        try {
+            module.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(callback);
+            INSTALLED.add(method);
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            module.error("[HOOK] failed " + method, e);
+            return false;
         }
-        module.info("[HOOK] " + name + " installed=" + active + "/" + found);
-        return found > 0 && active == found;
     }
 
     private Object intercept(XposedInterface.Chain chain) throws Throwable {
@@ -95,7 +114,7 @@ public class Hooks {
         if (!(result instanceof List)) return replace(result, rules);
         List<?> original = (List<?>) result;
         List<Object> copy = null;
-        for (int i = 0; i < original.size(); i++) {
+        for (int i = 0, size = original.size(); i < size; i++) {
             Object item = original.get(i);
             Object replacement = replace(item, rules);
             if (replacement == item) continue;
@@ -112,9 +131,8 @@ public class Hooks {
         }
         if (!(item instanceof PackageInfo)) return item;
         PackageInfo pi = (PackageInfo) item;
-        if (!rules.contains(pi.packageName)) return pi;
         // Overloads can delegate to each other. Avoid copying an already masked result.
-        if (pi.versionCode == Integer.MAX_VALUE) return pi;
+        if (pi.versionCode == Integer.MAX_VALUE || !rules.contains(pi.packageName)) return pi;
         Parcel parcel = Parcel.obtain();
         try {
             pi.writeToParcel(parcel, 0);
@@ -139,37 +157,18 @@ public class Hooks {
             pi.versionCode = Integer.MAX_VALUE;
         }
     }
-    private static final class Fields {
-        static final Field VERSION = find("versionCode");
-        static final Field LONG_VERSION = find("longVersionCode");
-        static final Field[] BOTH = { VERSION, LONG_VERSION };
-
-        private static Field find(String name) {
-            try {
-                return ApplicationInfo.class.getField(name);
-            } catch (NoSuchFieldException | SecurityException ignored) {
-                return null;
-            }
-        }
-    }
 
     private ApplicationInfo copyApp(ApplicationInfo original) {
+        if (!FIELDS.available() || FIELDS.masked(original)) return original;
         ApplicationInfo copy = new ApplicationInfo(original);
         return updateFields(copy) ? copy : original;
     }
 
     private boolean updateFields(ApplicationInfo copy) {
-        boolean changed = false;
-        for (Field field : Fields.BOTH) {
-            if (field == null) continue;
-            try {
-                if (field == Fields.VERSION) field.setInt(copy, Integer.MAX_VALUE);
-                else field.setLong(copy, LOCKED_LONG_VERSION);
-                changed = true;
-            } catch (IllegalAccessException | RuntimeException e) {
-                if (FIELD_WARNING.compareAndSet(false, true)) module.error("[HOOK] version field unavailable", e);
-            }
-        }
-        return changed;
+        return FIELDS.write(copy, fieldWarning);
+    }
+
+    private void warnField(Exception error) {
+        if (FIELD_WARNING.compareAndSet(false, true)) module.error("[HOOK] version field unavailable", error);
     }
 }

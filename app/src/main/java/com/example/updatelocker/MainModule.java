@@ -13,6 +13,7 @@ public class MainModule extends XposedModule {
     static volatile Set<String> APP_SET = Collections.emptySet();
     // Keep both references alive even when preferences use weak listeners.
     private SharedPreferences prefs;
+    private String lastRules;
     private final SharedPreferences.OnSharedPreferenceChangeListener changes = (p, key) -> {
         if (key == null || Constants.KEY_APPS.equals(key) || Constants.KEY_ENABLED.equals(key)) {
             refresh(p);
@@ -21,10 +22,14 @@ public class MainModule extends XposedModule {
 
     private synchronized void refresh(SharedPreferences p) {
         try {
-            Set<String> apps = p.getBoolean(Constants.KEY_ENABLED, true)
-                    ? PackageRules.parse(p.getString(Constants.KEY_APPS, ""))
-                    : Collections.emptySet();
+            String raw = p.getBoolean(Constants.KEY_ENABLED, true)
+                    ? p.getString(Constants.KEY_APPS, "") : "";
+            if (raw == null) raw = "";
+            // A single edit can notify us for both keys. Cache only successful reads.
+            if (raw.equals(lastRules)) return;
+            Set<String> apps = PackageRules.parse(raw);
             APP_SET = apps;
+            lastRules = raw;
             info("[CONFIG] loaded " + apps.size() + " rules");
         } catch (RuntimeException e) {
             error("[CONFIG] keeping previous rules", e);
